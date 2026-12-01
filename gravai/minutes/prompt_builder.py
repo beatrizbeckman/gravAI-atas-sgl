@@ -114,7 +114,7 @@ def build_system_prompt(template: MinutesTemplate) -> str:
     return f"""Você redige atas de reunião a partir de transcrições automáticas de áudio. A saída é lida por pessoas que não participaram da reunião e precisa ser suficiente por si só.
 
 Modelo de ata: {template.name}.
-Idioma: {template.language}.
+Idioma: escreva o conteúdo da ata no mesmo idioma da transcrição (o idioma em que a reunião foi falada), mesmo que estas instruções estejam em português. As chaves do JSON e os valores das listas fixas (como status) ficam exatamente como estão.
 Tom: {template.tone}
 
 Regras

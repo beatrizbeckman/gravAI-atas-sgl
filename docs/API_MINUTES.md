@@ -2,7 +2,7 @@
 
 Contrato HTTP para gerar atas de reunião (`.docx`) a partir de transcrições ou gravações feitas pelo GravAI. Este documento é a referência para qualquer cliente da API: a página de demonstração do próprio GravAI, o SGL ou um script.
 
-Versão do contrato: **1.6** (19/11/2026). Mudanças incompatíveis sobem a versão principal (2.0); acréscimos que não quebram clientes antigos sobem a secundária. Implementado em `gravai/api/minutes.py`; o Swagger em `/docs` mostra os schemas exatos.
+Versão do contrato: **1.7** (30/11/2026). Mudanças incompatíveis sobem a versão principal (2.0); acréscimos que não quebram clientes antigos sobem a secundária. Implementado em `gravai/api/minutes.py`; o Swagger em `/docs` mostra os schemas exatos.
 
 | Versão | O que mudou |
 |---|---|
@@ -13,6 +13,7 @@ Versão do contrato: **1.6** (19/11/2026). Mudanças incompatíveis sobem a vers
 | 1.4 (05/11/2026) | O bot sai sozinho quando fica só na chamada (`LEAVE_WHEN_ALONE_SECONDS`, 3.3). Várias reuniões gravadas ao mesmo tempo, até `MAX_CONCURRENT_RECORDINGS` (3.3, 7); etapa nova `waiting` (gravada, esperando a vez de transcrever; 4.1); jobs já gravados sobrevivem a um reinício da API (8). O `409` de `record-and-generate` passa a significar "todos os gravadores ocupados". |
 | 1.5 (09/11/2026) | `result` traz `llm_calls` e `llm_usage`: os tokens que a ata gastou no LLM (4.1). Cada ata também aparece no log da API e numa linha de `<SAVE_DIR>/llm_usage.csv`. Tamanho de cada parte da transcrição configurável (`LLM_MAX_CHARS`, padrão 12 mil caracteres, antes 24 mil fixos), para caber no plano gratuito da Groq; um pedido maior que o limite por minuto do plano falha na hora com `llm_unreachable`, em vez de esperar as novas tentativas. |
 | 1.6 (19/11/2026) | Os três templates fixos abrem com a seção opcional `resumo_topicos` (lista curta de tópicos; 2, 4.4): na junção das partes ela é refeita, não concatenada, e no `.docx` não aparece quando vem vazia. O template `professores` deixou de ter os campos de cabeçalho `professores` e `tipo` (2); se vierem, são ignorados. Quando as atas parciais não cabem num pedido, a junção é feita em etapas (`llm_calls` conta cada etapa, 4.1). |
+| 1.7 (30/11/2026) | "Word próprio": a ata pode sair no Word da própria pessoa (`POST /minutes/templates/docx` e a prévia, 3.8; campo `custom.base_docx`, 3.4). Download em PDF (`GET /minutes/jobs/{id}/download?format=pdf`, 4.3), convertido pelo LibreOffice (`SOFFICE_PATH`, 7). Títulos, campos e colunas do `.docx` saem em português e, em itálico, em inglês ("DECISÕES / *DECISIONS*"); o conteúdo é escrito no idioma da transcrição. Inglês opcional nos modelos personalizados (`title_en`, `label_en`, 3.4), proposto pelo rascunho (3.7) e por `POST /minutes/templates/translate` (3.7). Idioma falado na reunião em `record-and-generate` (`language`, 3.3). Os templates `dell` e `professores` deixaram de ter o campo `numero` (Ata nº); se vier, é ignorado. |
 
 ---
 
@@ -65,7 +66,6 @@ Lista os modelos de ata disponíveis e os campos de cabeçalho que cada um esper
       "description": "Reunião com Dell Technologies. Tópicos, resumo, decisões, plano de ação e próxima reunião.",
       "header": [
         {"key": "projeto", "label": "Projeto", "required": true,  "format": null,          "values": null, "default": null},
-        {"key": "numero",  "label": "Ata nº",  "required": false, "format": "000",         "values": null, "default": null},
         {"key": "data",    "label": "Data",    "required": true,  "format": "DD/MM/AAAA",  "values": null, "default": null},
         {"key": "horario", "label": "Horário", "required": false, "format": "HH:MM – HH:MM", "values": null, "default": null}
       ],
@@ -89,8 +89,8 @@ Campos de cabeçalho por template (fonte: `gravai/minutes/templates/*.json`):
 
 | Template | Campos (`*` = obrigatório) |
 |---|---|
-| `dell` | `projeto*`, `numero`, `data*`, `horario` |
-| `professores` | `projeto*`, `numero`, `data*`, `horario` |
+| `dell` | `projeto*`, `data*`, `horario` |
+| `professores` | `projeto*`, `data*`, `horario` |
 | `daily` | `projeto*`, `data*` (formato `DD/MM/AAAA · HH:MM – HH:MM`) |
 | `custom` | `projeto*`, `data*`, `horario` |
 
@@ -105,7 +105,7 @@ Os três `POST` compartilham o bloco de **especificação da ata**:
 ```json
 {
   "template": "dell",
-  "header": {"projeto": "Portal de Suporte", "numero": "007", "data": "29/09/2026", "horario": "14:00 – 14:45"},
+  "header": {"projeto": "Portal de Suporte", "data": "29/09/2026", "horario": "14:00 – 14:45"},
   "project_id": "sgl-42",
   "participants": ["Ana", "Bruno", "Carla", "Diego"],
   "custom": null,
@@ -131,7 +131,7 @@ Caminho principal. O cliente já tem a transcrição (de uma gravação anterior
 ```json
 {
   "template": "dell",
-  "header": {"projeto": "Portal de Suporte", "numero": "007", "data": "29/09/2026", "horario": "14:00 – 14:45"},
+  "header": {"projeto": "Portal de Suporte", "data": "29/09/2026", "horario": "14:00 – 14:45"},
   "participants": null,
   "utterances": [
     {"speaker": "Carla", "start": 0.0,  "end": 9.5,  "text": "Boa tarde pessoal, vamos começar..."},
@@ -188,6 +188,7 @@ Fluxo completo: o bot entra na reunião, grava até ela acabar, transcreve, norm
 |---|---|
 | `meeting_url` | Link do Teams (`teams.live.com` ou `teams.microsoft.com`). Outro domínio → `400`. |
 | `max_recording_seconds` | Opcional, mínimo 60. Teto de segurança caso o fim da reunião não seja detectado. Padrão: `MAX_RECORDING_SECONDS` do servidor (7200). |
+| `language` | Opcional, `pt` ou `en`: o idioma falado na reunião, passado ao Whisper. A ata é escrita nesse idioma. Padrão: `WHISPER_LANGUAGE` do servidor (`pt`). |
 
 **Fim da gravação.** O bot sai da reunião quando:
 
@@ -250,10 +251,12 @@ O cliente descreve a ata em vez de escolher um modelo fixo. Duas formas, exclude
 | `sections` | Forma (b). Lista com 1 a 15 seções. |
 | `sections[].key` | Obrigatório, único, `snake_case` (`^[a-z][a-z0-9_]*$`). |
 | `sections[].title` | Obrigatório. |
+| `sections[].title_en`, `columns[].label_en` | Opcionais. O título em inglês, impresso em itálico depois do português no `.docx`. Sem ele, a API usa o seu glossário para os títulos comuns ("Decisões" → "Decisions"); um título fora do glossário sai só em português. |
 | `sections[].type` | `paragraph`, `bullets`, `topics`, `table` ou `record`. |
 | `sections[].instructions` | Obrigatório. O que o LLM deve colocar ali. |
 | `sections[].allow_empty` | Opcional, padrão `true` (seção aparece mesmo vazia; o modelo não inventa). |
 | `sections[].columns` / `fields` | Obrigatório para `table` / `record`. Cada item: `key`, `label`, e opcionalmente `format`, `values`, `default`, `instructions`. |
+| `base_docx` | Opcional. Id de um Word enviado em 3.8: a ata é escrita dentro dele. Exige `sections`, cada uma encontrada naquele arquivo, com o mesmo tipo. |
 
 Mandar `instructions` e `sections` juntos, ou nenhum dos dois → `422`.
 
@@ -351,6 +354,47 @@ Descrever em texto e mandar como `custom.instructions` também funciona, mas a a
 - O rascunho é uma **proposta**: o cliente mostra para a pessoa editar (renomear, mudar tipo, tirar ou acrescentar seção) antes de salvar.
 - Erros: `422` (descrição curta demais ou longa demais), `503` (`llm_unreachable`: LLM fora do ar, chave errada ou limite de uso que não passou após duas tentativas curtas), `502` (`llm_invalid_response`: a IA não devolveu seções aproveitáveis, mesmo tentando duas vezes). O `detail` traz o código e o motivo.
 - Como a pessoa está esperando na tela, as novas tentativas por limite de uso são curtas (5 s e 15 s); o cliente deve usar um tempo limite de pelo menos 60 s nesta chamada.
+- Cada seção vem com `title_en` (e cada coluna com `label_en`), o título em inglês que a ata mostra em itálico.
+
+**Inglês dos títulos digitados à mão:** `POST /minutes/templates/translate` com `{"texts": ["Riscos do cliente", "Decisões"]}` (1 a 60 textos, até 200 caracteres cada) devolve `{"translations": ["Customer risks", "Decisions"]}`, na mesma ordem. Os títulos comuns vêm do glossário da API, sem LLM; os outros, de uma chamada ao LLM. Erros como no rascunho (`503`, `502`). Com `LLM_PROVIDER=fake`, os que não estão no glossário voltam iguais.
+
+### 3.8 `POST /minutes/templates/docx` — a ata no Word da própria pessoa ("Word próprio")
+
+A pessoa envia uma ata em Word que já usa, e as próximas atas saem **nesse mesmo arquivo**: logo, cabeçalho e rodapé, fontes, cores, margens, textos fixos e linhas de assinatura ficam iguais. A cada reunião mudam só o conteúdo das seções e os campos de cabeçalho.
+
+**Corpo:** `multipart/form-data` com o arquivo no campo `file` (`.docx`, até 5 MB; `.doc` antigo e PDF não servem).
+
+**Onde fica cada seção.** A API procura sozinha:
+
+- **Automático:** cada parágrafo curto com cara de título (estilo de título do Word, tudo em maiúsculas ou tudo em negrito) abre uma seção, e o que vem embaixo, até o próximo título, é o conteúdo dela. O conteúdo define o tipo: uma tabela vira `table` (a primeira linha dá as colunas e a segunda dá a aparência de cada linha nova), uma lista vira `bullets`, texto vira `paragraph`. Linhas de assinatura (`_____`) encerram a última seção e ficam como estão.
+- **Marcações**, quando o arquivo tem alguma: um parágrafo só com `{{Nome da seção}}` (ou `{{Nome da seção | lista}}`) é onde a seção entra; `{{Nome}}` na primeira célula de uma linha de tabela faz dessa linha o modelo de uma seção `table`, com a linha de cima como títulos das colunas. Quando há marcações, a detecção automática não é usada.
+- **Campos**, nos dois modos: "Data:", "Horário:", "Projeto:", "Participantes:" e "Nº:" fora das seções recebem os valores da reunião (num parágrafo ou numa célula de tabela com o valor na célula ao lado), e `{{data}}`, `{{horario}}`, `{{projeto}}`, `{{participantes}}` e `{{numero}}` são trocados em qualquer lugar, cabeçalho e rodapé do Word inclusive. Um título "Participantes" (ou "Presentes") recebe a lista de participantes em vez de virar seção para a IA.
+
+**Resposta `201`**
+
+```json
+{
+  "base_docx": "3f2a9c0e1b7d4e5f8a6b2c1d0e9f8a7b",
+  "mode": "automatic",
+  "sections": [
+    {"key": "pauta", "title": "PAUTA", "type": "bullets"},
+    {"key": "tarefas", "title": "TAREFAS", "type": "table",
+     "columns": [{"key": "tarefa", "label": "Tarefa"}, {"key": "responsavel", "label": "Responsável"}, {"key": "prazo", "label": "Prazo"}]}
+  ],
+  "fields": ["data", "horario", "projeto", "participantes"],
+  "custom": {
+    "name": "Ata Semanal Lab",
+    "base_docx": "3f2a9c0e1b7d4e5f8a6b2c1d0e9f8a7b",
+    "sections": [{"key": "pauta", "title": "PAUTA", "type": "bullets", "instructions": "O que foi dito na reunião sobre pauta."}, "..."]
+  }
+}
+```
+
+- O `custom` volta pronto para ser revisado e mandado em qualquer `POST` de geração (3.4). O cliente pode mudar `name`, `tone` e as `instructions`, e **tirar** seções: uma seção que não vai no `custom` fica no Word exatamente como estava. Título, tipo e colunas são os do arquivo; mandar uma seção que não está nele, ou com outro tipo, dá `422`.
+- A API guarda o arquivo em `<SAVE_DIR>/minutes/bases/<base_docx>.docx`. O SGL guarda só o `base_docx` junto do modelo do projeto. Se o arquivo sumir do servidor, os pedidos com aquele `base_docx` dão `422` e a pessoa precisa enviar o Word de novo.
+- Erros: `422` (não é `.docx`, não abre, ou nenhuma seção encontrada; nesse caso a mensagem sugere as marcações), `413` (mais de 5 MB).
+
+**Prévia:** `GET /minutes/templates/docx/{base_docx}/preview?sections=pauta,tarefas` devolve o `.docx` com «marcadores» onde a ata vai entrar (só nas seções listadas; sem `sections`, em todas), para o cliente mostrar o que vai mudar e o que fica. `404` se o arquivo não está no servidor.
 
 ---
 
@@ -367,7 +411,7 @@ Todas as respostas que envolvem job têm este formato:
   "status": "done",
   "stage": null,
   "template": "dell",
-  "header": {"projeto": "Portal de Suporte", "numero": "007", "data": "29/09/2026", "horario": "14:00 – 14:45"},
+  "header": {"projeto": "Portal de Suporte", "data": "29/09/2026", "horario": "14:00 – 14:45"},
   "project_id": "sgl-42",
   "created_at": "2026-10-01T14:03:12Z",
   "updated_at": "2026-10-01T14:04:40Z",
@@ -430,8 +474,13 @@ Duração típica com o padrão (Groq gratuito, `openai/gpt-oss-120b`): de 2 a 1
 
 Devolve o `.docx` (`Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document`, `Content-Disposition: attachment; filename="..."`).
 
+Com `?format=pdf`, devolve a mesma ata em PDF (`application/pdf`, mesmo nome com `.pdf`). O PDF é o próprio `.docx` convertido pelo LibreOffice no servidor, então tem a mesma aparência do Word, inclusive no Word próprio (3.8). A primeira vez leva alguns segundos; as seguintes reaproveitam o arquivo.
+
 - `404`: job não existe.
 - `409`: job ainda não terminou (`status` ≠ `done`) ou falhou.
+- `422`: `format` diferente de `docx` ou `pdf`.
+- `503` (só PDF): o servidor não tem o LibreOffice (`SOFFICE_PATH`, seção 7). O `.docx` continua disponível.
+- `502` (só PDF): o LibreOffice não conseguiu converter.
 
 ### 4.4 `GET /minutes/jobs/{id}/result`
 
@@ -598,7 +647,8 @@ async function waitForJob(id) {
 | `MAX_RECORDING_SECONDS` | Teto padrão de `record-and-generate`. |
 | `LEAVE_WHEN_ALONE_SECONDS` | Segundos sozinho na chamada antes de o bot sair (padrão 120; `0` desliga). |
 | `MAX_CONCURRENT_RECORDINGS` | Quantas reuniões o servidor grava ao mesmo tempo (padrão 3). Cada uma abre um Chromium (~0,5 GB de RAM); ajustar à memória do servidor. |
-| `SAVE_DIR` | Onde as gravações e os `.docx` são salvos. |
+| `SAVE_DIR` | Onde as gravações e os `.docx` são salvos, e os Word próprios enviados (`minutes/bases/`, 3.8). |
+| `SOFFICE_PATH` | O `soffice` do LibreOffice, usado no PDF (4.3). Vazio (padrão): procura no PATH e nas pastas de instalação comuns. A imagem Docker já tem o LibreOffice; sem ele o PDF responde `503`. |
 | `API_KEY` | Chave exigida no cabeçalho `X-API-Key` (1.1) e enviada nos avisos de `callback_url` (4.7). Vazia (padrão): API aberta. Gerar com `python -c "import secrets; print(secrets.token_urlsafe(32))"`. |
 | `TIMEZONE` | Fuso usado para escrever data e horário da gravação no cabeçalho (3.3). Padrão `America/Fortaleza` (Campina Grande, UTC−3). |
 

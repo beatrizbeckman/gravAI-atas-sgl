@@ -141,7 +141,7 @@ def test_record_and_generate_runs_record_transcribe_normalize_generate(env, stor
             _write_recording(folder, {"Ana": [seg(0.0, 2.0, "Fala da Ana.")]})
             return str(folder)
 
-    def fake_transcribe(tracks_dir):
+    def fake_transcribe(tracks_dir, language=None):
         calls.append(("transcribe", tracks_dir))
 
     monkeypatch.setattr("gravai.recording.teams.TeamsMeetingRecorder", FakeRecorder)
@@ -172,7 +172,7 @@ def test_record_and_generate_fills_date_and_time_from_the_recording(env, store, 
             return str(folder)
 
     monkeypatch.setattr("gravai.recording.teams.TeamsMeetingRecorder", FakeRecorder)
-    monkeypatch.setattr(executors, "_transcribe", lambda tracks_dir: None)
+    monkeypatch.setattr(executors, "_transcribe", lambda tracks_dir, language=None: None)
     monkeypatch.setenv("TIMEZONE", "America/Fortaleza")
 
     job = store.create(
@@ -222,7 +222,7 @@ def test_recording_runs_in_the_preparing_lane_and_waits_for_processing(env, stor
             return str(folder)
 
     monkeypatch.setattr("gravai.recording.teams.TeamsMeetingRecorder", FakeRecorder)
-    monkeypatch.setattr(executors, "_transcribe", lambda tracks_dir: None)
+    monkeypatch.setattr(executors, "_transcribe", lambda tracks_dir, language=None: None)
     worker = JobWorker(store, executors.EXECUTORS, preparers=executors.PREPARERS)
     job = store.create(
         "record_and_generate", "dell", {"projeto": "X"}, {"meeting_url": "https://teams.live.com/meet/1"}

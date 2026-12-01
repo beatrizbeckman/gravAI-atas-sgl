@@ -8,7 +8,10 @@ from gravai.models import ParticipantDataTransc, Session, TranscriptedSession, T
 
 
 def transcribe_meeting_tracks(
-    session: Session, whisper_server_host: str | None = None, whisper_server_port: int | None = None
+    session: Session,
+    whisper_server_host: str | None = None,
+    whisper_server_port: int | None = None,
+    language: str | None = None,
 ):
     settings = Settings()
     whisper_host = whisper_server_host or settings.WHISPER_HOST
@@ -16,7 +19,7 @@ def transcribe_meeting_tracks(
     tracks = {}
     for participant_id, participant_data in session.tracks.items():
         wav_file_path = participant_data.track.wav_file_path
-        transcription = transcribe(wav_file_path, whisper_host, whisper_port)
+        transcription = transcribe(wav_file_path, whisper_host, whisper_port, language)
         transcription_text = transcription.get("text", "")
         transcription_segments = transcription.get("segments", [])
         base_path = os.path.splitext(wav_file_path)[0]
@@ -48,7 +51,9 @@ def transcribe_meeting_tracks(
     )
 
 
-def transcribe(audio_file: str, whisper_server_host: str, whisper_server_port: int) -> dict:
+def transcribe(
+    audio_file: str, whisper_server_host: str, whisper_server_port: int, language: str | None = None
+) -> dict:
     settings = Settings()
     with open(audio_file, "rb") as audio:
         response = requests.post(
@@ -63,7 +68,8 @@ def transcribe(audio_file: str, whisper_server_host: str, whisper_server_port: i
                 "max_context": "0",
                 # The server's own --language comes from the compose file and is blank when the
                 # container was created without --env-file; sending it here makes it not matter.
-                "language": settings.WHISPER_LANGUAGE,
+                # The meeting's own language when the client says it (record-and-generate), else the default.
+                "language": language or settings.WHISPER_LANGUAGE,
                 # Beam search instead of greedy: fewer swapped words ("texto" for "testes").
                 "beam_size": str(settings.WHISPER_BEAM_SIZE),
             },

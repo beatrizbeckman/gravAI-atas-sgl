@@ -18,6 +18,13 @@ RUN apt-get update &&\
 
 RUN apt-get update && apt-get install -y git
 
+# PDF of the minutes (GET /minutes/jobs/{id}/download?format=pdf): LibreOffice converts the .docx.
+# Liberation and Carlito/Caladea have the same widths as Arial/Times and Calibri/Cambria, so pages break as in Word.
+RUN apt-get update &&\
+    apt-get install -y --no-install-recommends libreoffice-writer-nogui\
+        fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea &&\
+    rm -rf /var/lib/apt/lists/*
+
 RUN mkdir -p /run/dbus
 
 ADD https://astral.sh/uv/install.sh /uv-installer.sh

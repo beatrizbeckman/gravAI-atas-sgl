@@ -35,9 +35,9 @@ def test_parse_builds_keys_columns_and_validates():
     assert draft["name"] == "Ata de kickoff"
     assert [s["key"] for s in draft["sections"]] == ["objetivo_do_projeto", "decisoes", "plano_de_acao"]
     assert draft["sections"][2]["columns"] == [
-        {"key": "tarefa", "label": "Tarefa"},
-        {"key": "responsavel", "label": "Responsável"},
-        {"key": "prazo", "label": "Prazo"},
+        {"key": "tarefa", "label": "Tarefa", "label_en": "Task"},
+        {"key": "responsavel", "label": "Responsável", "label_en": "Owner"},
+        {"key": "prazo", "label": "Prazo", "label_en": "Due date"},
     ]
     assert "columns" not in draft["sections"][0]
     CustomSpec.model_validate(draft)  # accepted as `custom` by the minutes endpoints

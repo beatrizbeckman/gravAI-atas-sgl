@@ -7,6 +7,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
+from gravai.minutes.labels_en import EMPTY_NOTE_EN, PAGE_EN, differs, english
 from gravai.minutes.templates import MinutesTemplate, Section
 
 FONT = "Arial"
@@ -16,6 +17,7 @@ LINE = "D9D9D9"
 GRAY = RGBColor(0x66, 0x66, 0x66)
 WHITE = RGBColor(0xFF, 0xFF, 0xFF)
 EMPTY_NOTE = "Nenhum item registrado."
+SEP = " / "  # "DECISÕES / DECISIONS": Portuguese, then the English in italics
 PAGE_WIDTH_CM = 17.0  # A4 minus 2 cm margins on each side
 
 
@@ -31,7 +33,12 @@ def write_minutes(
     Renders the filled minutes (the dict returned by parse_response) as a .docx
     following the layout of the template PDFs: title block, header table,
     participants, then every section in template order. Returns output_path.
+    A custom template with base_docx is written into the client's own Word file instead.
     """
+    if template.base_docx:
+        from gravai.minutes.docx_base import base_path, fill_base
+
+        return fill_base(base_path(template.base_docx), output_path, template, header, participants, minutes)
     doc = Document()
     _page_setup(doc)
     _title_block(doc, template, logo_path)
@@ -83,9 +90,13 @@ def _title_runs(title_par, subtitle_par, template):
     title_par.paragraph_format.space_after = Pt(0)
     run = title_par.add_run(template.title)
     run.bold, run.font.size = True, Pt(20)
+    if differs(template.title, template.title_en):
+        # The title is big: its English goes on the line below, smaller, so it does not wrap.
+        run.add_break()
+        en = title_par.add_run(template.title_en)
+        en.italic, en.font.size, en.font.color.rgb = True, Pt(12), GRAY
     if template.subtitle:
-        sub = subtitle_par.add_run(template.subtitle)
-        sub.italic, sub.font.color.rgb = True, GRAY
+        _bilingual(subtitle_par, template.subtitle, template.subtitle_en, italic=True, color=GRAY)
 
 
 def _header_table(doc, template, header):
@@ -99,17 +110,19 @@ def _header_table(doc, template, header):
         label_cell, value_cell = table.rows[row].cells[col * 2], table.rows[row].cells[col * 2 + 1]
         label_cell.width, value_cell.width = label_w, value_w
         _shade(label_cell, LIGHT)
-        _cell_text(label_cell, field.label, bold=True)
+        _cell_text(label_cell, field.label, bold=True, en=field.label_en)
         _cell_text(value_cell, str(header.get(field.key) or ""))
     _space(doc)
 
 
 def _participants(doc, template, participants):
     conf = template.participants
-    _heading(doc, conf.title)
+    _heading(doc, conf.title, conf.title_en)
     if conf.inline:
         p = doc.add_paragraph()
-        p.add_run(f"{conf.label or 'Participantes'}: ").bold = True
+        label = conf.label or "Participantes"
+        _bilingual(p, label, conf.label_en or english(label), bold=True)
+        p.add_run(": ").bold = True
         p.add_run(", ".join(participants))
         return
     cols = 3
@@ -124,11 +137,11 @@ def _participants(doc, template, participants):
 def _render_section(doc, section: Section, value, headings_done: set[str]):
     if section.group:
         if section.group not in headings_done:
-            _heading(doc, section.group)
+            _heading(doc, section.group, section.group_en)
             headings_done.add(section.group)
         _subheading(doc, section)
     else:
-        _heading(doc, section.title)
+        _heading(doc, section.title, section.title_en)
         headings_done.add(section.title)
 
     if section.type == "paragraph":
@@ -173,13 +186,16 @@ def _table(doc, section, rows):
     table = doc.add_table(rows=1 + max(1, len(rows or [])), cols=len(fields) + (1 if section.id_prefix else 0))
     _table_borders(table)
     _set_widths(table, _column_widths(fields, with_id=bool(section.id_prefix)))
-    labels = ([section.id_label] if section.id_prefix else []) + [f.label for f in fields]
-    for j, label in enumerate(labels):
+    labels = ([(section.id_label, english(section.id_label))] if section.id_prefix else []) + [
+        (f.label, f.label_en) for f in fields
+    ]
+    for j, (label, label_en) in enumerate(labels):
         _shade(table.rows[0].cells[j], DARK)
-        _cell_text(table.rows[0].cells[j], label, bold=True, color=WHITE)
+        # Narrow columns: the English goes on the line below the Portuguese.
+        _cell_text(table.rows[0].cells[j], label, bold=True, color=WHITE, en=label_en, below=True)
     if not rows:
         merged = table.rows[1].cells[0].merge(table.rows[1].cells[-1])
-        _cell_text(merged, EMPTY_NOTE, italic=True, color=GRAY)
+        _cell_text(merged, EMPTY_NOTE, italic=True, color=GRAY, en=EMPTY_NOTE_EN)
     for i, row in enumerate(rows or [], 1):
         values = ([row.get("id", "")] if section.id_prefix else []) + [str(row.get(f.key, "")) for f in fields]
         for j, value in enumerate(values):
@@ -194,7 +210,7 @@ def _record(doc, section, record):
     for j, field in enumerate(section.fields):
         head, body = table.rows[0].cells[j], table.rows[1].cells[j]
         _shade(head, DARK)
-        _cell_text(head, field.label, bold=True, color=WHITE)
+        _cell_text(head, field.label, bold=True, color=WHITE, en=field.label_en, below=True)
         _cell_text(body, str((record or {}).get(field.key) or ""))
     _space(doc)
 
@@ -208,7 +224,8 @@ def _footer(doc, template, header):
     left, right = table.rows[0].cells
     text = template.footer.replace("{projeto}", str(header.get("projeto") or ""))
     _cell_text(left, text, color=GRAY, size=8)
-    _cell_text(right, "Página ", color=GRAY, size=8)
+    _cell_text(right, "Página", color=GRAY, size=8, en=PAGE_EN)
+    right.paragraphs[0].add_run(" ").font.size = Pt(8)
     right.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
     num = right.paragraphs[0].add_run()
     num.font.size, num.font.color.rgb = Pt(8), GRAY
@@ -220,12 +237,11 @@ def _footer(doc, template, header):
 # ----------------------------------------------------------------- helpers
 
 
-def _heading(doc, text):
+def _heading(doc, text, en=None):
     p = doc.add_paragraph()
     p.paragraph_format.space_before, p.paragraph_format.space_after = Pt(10), Pt(4)
     p.paragraph_format.keep_with_next = True
-    run = p.add_run(text)
-    run.bold, run.font.size = True, Pt(11)
+    _bilingual(p, text, en, bold=True, size=11)
     _paragraph_border(p, "bottom", sz=6)
 
 
@@ -234,7 +250,7 @@ def _subheading(doc, section):
         p = doc.add_paragraph()
         p.paragraph_format.space_before, p.paragraph_format.space_after = Pt(6), Pt(2)
         p.paragraph_format.keep_with_next = True
-        p.add_run(section.title).bold = True
+        _bilingual(p, section.title, section.title_en, bold=True)
         _paragraph_border(p, "left", sz=18)
         return
     _space(doc, 4)
@@ -242,14 +258,12 @@ def _subheading(doc, section):
     cell = table.rows[0].cells[0]
     cell.width = Cm(PAGE_WIDTH_CM)
     _shade(cell, DARK)
-    _cell_text(cell, section.title, bold=True, color=WHITE)
+    _cell_text(cell, section.title, bold=True, color=WHITE, en=section.title_en)
     cell.paragraphs[0].paragraph_format.keep_with_next = True
 
 
 def _empty_note(doc):
-    p = doc.add_paragraph()
-    run = p.add_run(EMPTY_NOTE)
-    run.italic, run.font.color.rgb = True, GRAY
+    _bilingual(doc.add_paragraph(), EMPTY_NOTE, EMPTY_NOTE_EN, italic=True, color=GRAY)
 
 
 def _space(doc, pt=6):
@@ -282,13 +296,32 @@ def _set_widths(table, widths):
             cell.width = width
 
 
-def _cell_text(cell, text, bold=False, italic=False, color=None, size=10):
+def _cell_text(cell, text, bold=False, italic=False, color=None, size=10, en=None, below=False):
     p = cell.paragraphs[0]
     p.paragraph_format.space_after = Pt(0)
-    run = p.add_run(text)
-    run.bold, run.italic, run.font.size = bold, italic, Pt(size)
-    if color is not None:
-        run.font.color.rgb = color
+    _bilingual(p, text, en, bold=bold, italic=italic, color=color, size=size, below=below)
+
+
+def _bilingual(p, pt, en, bold=False, italic=False, color=None, size=None, below=False):
+    """
+    The Portuguese text, then " / " and the English in italics (labels_en.py), with the same
+    weight, size and colour. below=True puts the English on the next line (narrow table columns).
+    """
+    parts = [(pt, italic)]
+    if differs(pt, en):
+        parts += [(None, False), (en, True)]
+    for text, it in parts:
+        if text is None:
+            if below:
+                p.runs[-1].add_break()
+                continue
+            text, it = SEP, italic
+        run = p.add_run(text)
+        run.bold, run.italic = bold, it
+        if size is not None:
+            run.font.size = Pt(size)
+        if color is not None:
+            run.font.color.rgb = color
 
 
 def _shade(cell, fill):

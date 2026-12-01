@@ -165,6 +165,14 @@ class Settings(BaseSettings):
         ),
         alias="LLM_MAX_CHARS",
     )
+    SOFFICE_PATH: str = Field(
+        "",
+        description=(
+            "LibreOffice's soffice, used to convert the minutes to PDF. Empty: looks on the PATH and in the usual "
+            "install folders; without LibreOffice the PDF download answers 503 and the .docx still works"
+        ),
+        alias="SOFFICE_PATH",
+    )
     LLM_TIMEOUT_SECONDS: int = Field(
         600, description="Give up on a single LLM request after this many seconds", alias="LLM_TIMEOUT_SECONDS"
     )

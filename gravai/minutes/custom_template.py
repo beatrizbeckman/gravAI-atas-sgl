@@ -14,6 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, model_validator
 from pydantic import Field as PField
 
+from gravai.minutes.labels_en import english
 from gravai.minutes.templates import Field, MinutesTemplate, Section, load_template
 
 MAX_SECTIONS = 15
@@ -28,6 +29,7 @@ class CustomField(BaseModel):
 
     key: str
     label: str
+    label_en: str | None = None
     format: str | None = None
     values: list[str] | None = None
     default: str | None = None
@@ -42,6 +44,8 @@ class CustomField(BaseModel):
 class CustomSection(BaseModel):
     key: str
     title: str
+    # English printed in italics after the title in the Word file; when absent, the glossary's (labels_en.py) or none.
+    title_en: str | None = None
     type: Literal["paragraph", "bullets", "topics", "table", "record"]
     instructions: str = PField(min_length=1)
     # Custom sections default to "always shown, may be empty": the model must not invent content.
@@ -83,6 +87,9 @@ class CustomSpec(BaseModel):
     tone: str | None = None
     instructions: str | None = None
     sections: list[CustomSection] | None = None
+    # The client's own Word file (POST /minutes/templates/docx, contract 3.8): the minutes are written
+    # into it. Needs `sections`, each one a section found in that file (same key and type).
+    base_docx: str | None = PField(default=None, pattern=r"^[0-9a-f]{32}$")
 
     @model_validator(mode="after")
     def check_one_form(self):
@@ -99,7 +106,28 @@ class CustomSpec(BaseModel):
             duplicated = sorted({k for k in keys if keys.count(k) > 1})
             if duplicated:
                 raise ValueError(f"duplicated section keys: {duplicated}")
+        if self.base_docx is not None:
+            _check_base_docx(self)
         return self
+
+
+def _check_base_docx(spec: "CustomSpec") -> None:
+    # Imported here: docx_base reads Settings, which the tests change per test.
+    from gravai.minutes import docx_base
+
+    if spec.sections is None:
+        raise ValueError("a custom template with 'base_docx' needs 'sections' (the ones found in the Word file)")
+    if not docx_base.base_exists(spec.base_docx):
+        raise ValueError(
+            f"base_docx '{spec.base_docx}' was not found on the server; upload the Word file again "
+            "with POST /minutes/templates/docx"
+        )
+    found = {b.key: b.type for b in docx_base.analyze_base(spec.base_docx).sections}
+    for s in spec.sections:
+        if s.key not in found:
+            raise ValueError(f"section '{s.key}' is not in the Word file of base_docx; found: {', '.join(found)}")
+        if s.type != found[s.key]:
+            raise ValueError(f"section '{s.key}' is a {found[s.key]} in the Word file, not a {s.type}")
 
 
 def _check_key(key: str, what: str) -> None:
@@ -138,17 +166,22 @@ def build_custom_template(spec: CustomSpec) -> MinutesTemplate:
         update={
             "name": (spec.name or base.name).strip(),
             "title": (spec.title or base.title).strip(),
+            "title_en": english(spec.title) if spec.title else base.title_en,
             "subtitle": (spec.subtitle or "").strip(),
+            "subtitle_en": english(spec.subtitle),
             "tone": (spec.tone or DEFAULT_TONE).strip(),
             "sections": sections,
+            "base_docx": spec.base_docx,
         }
     )
 
 
 def _to_section(s: CustomSection) -> Section:
+    title = s.title.strip()
     return Section(
         key=s.key,
-        title=s.title.strip(),
+        title=title,
+        title_en=(s.title_en or "").strip() or english(title),
         type=s.type,
         instructions=s.instructions.strip(),
         required=True,
@@ -156,6 +189,12 @@ def _to_section(s: CustomSection) -> Section:
         min_items=s.min_items,
         id_prefix=s.id_prefix,
         id_label=s.id_label,
-        columns=[Field(**c.model_dump()) for c in s.columns] if s.columns else None,
-        fields=[Field(**f.model_dump()) for f in s.fields] if s.fields else None,
+        columns=[_field(c) for c in s.columns] if s.columns else None,
+        fields=[_field(f) for f in s.fields] if s.fields else None,
     )
+
+
+def _field(c: CustomField) -> Field:
+    data = c.model_dump()
+    data["label_en"] = (c.label_en or "").strip() or english(c.label)
+    return Field(**data)

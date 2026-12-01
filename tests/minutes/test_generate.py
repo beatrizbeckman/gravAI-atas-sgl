@@ -65,7 +65,8 @@ def test_happy_path_writes_docx_and_reports_metrics(tmp_path, meeting, speakers,
     assert result.utterances == len(meeting["utterances"])
     assert result.llm_model == "test-model"
     assert result.minutes["plano_acao"][0]["id"] == "A1"
-    assert result.header == meeting["header"]  # all keys present, nothing added
+    # The template's keys, nothing added; the dataset's "numero" is dropped (the minutes have no number).
+    assert result.header == {k: v for k, v in meeting["header"].items() if k != "numero"}
     system, user = fake.calls[0]
     assert "Ata Dell" in system and meeting["header"]["projeto"] in user
 
