@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import requests
 
 from gravai.config import Settings
+from gravai.minutes import llm_settings
 
 
 def generate(system: str, user: str, rate_limit_waits: tuple[int, ...] | None = None) -> str:
@@ -23,13 +24,16 @@ def generate(system: str, user: str, rate_limit_waits: tuple[int, ...] | None = 
     return generate_reply(system, user, rate_limit_waits).content
 
 
-def generate_reply(system: str, user: str, rate_limit_waits: tuple[int, ...] | None = None) -> "ChatReply":
+def generate_reply(
+    system: str, user: str, rate_limit_waits: tuple[int, ...] | None = None, settings: Settings | None = None
+) -> "ChatReply":
     """
     generate() with the token usage the provider reported: what the minutes jobs
     use, so every meeting logs how many tokens it cost. The fake and legacy groq
-    providers report no usage (empty dict).
+    providers report no usage (empty dict). settings: .env plus the LLM chosen on
+    screen (llm_settings) by default; the settings screen passes its own to test one.
     """
-    settings = Settings()
+    settings = settings or llm_settings.effective()
     started = time.monotonic()
     if settings.LLM_PROVIDER == "openai_compatible":
         return openai_chat_retrying(
@@ -62,12 +66,12 @@ def generate_reply(system: str, user: str, rate_limit_waits: tuple[int, ...] | N
         raise ValueError(
             f"Unknown LLM_PROVIDER '{settings.LLM_PROVIDER}' (expected 'openai_compatible', 'ollama', 'groq' or 'fake')"
         )
-    return ChatReply(content=content, model=model_name(), seconds=round(time.monotonic() - started, 2))
+    return ChatReply(content=content, model=model_name(settings), seconds=round(time.monotonic() - started, 2))
 
 
-def model_name() -> str:
+def model_name(settings: Settings | None = None) -> str:
     """Identifier of the model behind generate(), reported in the job result."""
-    settings = Settings()
+    settings = settings or llm_settings.effective()
     if settings.LLM_PROVIDER == "openai_compatible":
         return settings.LLM_MODEL
     if settings.LLM_PROVIDER == "ollama":

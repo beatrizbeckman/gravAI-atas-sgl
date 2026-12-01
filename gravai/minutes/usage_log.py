@@ -13,6 +13,7 @@ import threading
 from datetime import datetime
 
 from gravai.config import Settings
+from gravai.minutes import llm_settings
 from gravai.minutes.generate import GenerationResult
 
 CSV_NAME = "llm_usage.csv"
@@ -38,6 +39,8 @@ CSV_COLUMNS = (
     "tokens_per_meeting_hour",
     "tokens_estimated",
     "generation_seconds",
+    "cost_usd",
+    "cost_per_meeting_hour_usd",
 )
 _CSV_LOCK = threading.Lock()
 
@@ -49,6 +52,15 @@ def csv_path() -> str:
 def tokens_per_hour(total_tokens: int, minutes: float) -> int | None:
     """Total tokens scaled to one hour of meeting; None when the meeting length is unknown."""
     return round(total_tokens * 60 / minutes) if minutes > 0 else None
+
+
+def cost(result: GenerationResult) -> tuple[float | None, float | None]:
+    """US$ of this minutes and per hour of meeting, at the price saved on the LLM settings screen (None without one)."""
+    usd = llm_settings.cost_usd(result.usage.prompt_tokens, result.usage.completion_tokens)
+    if usd is None:
+        return None, None
+    per_hour = round(usd * 60 / result.meeting_minutes, 6) if result.meeting_minutes > 0 else None
+    return usd, per_hour
 
 
 def usage_row(result: GenerationResult, job_id: str = "", kind: str = "", project_id: str | None = None) -> dict:
@@ -75,6 +87,8 @@ def usage_row(result: GenerationResult, job_id: str = "", kind: str = "", projec
         "tokens_per_meeting_hour": tokens_per_hour(usage.total_tokens, result.meeting_minutes) or "",
         "tokens_estimated": usage.estimated,
         "generation_seconds": result.generation_seconds,
+        "cost_usd": "" if cost(result)[0] is None else cost(result)[0],
+        "cost_per_meeting_hour_usd": "" if cost(result)[1] is None else cost(result)[1],
     }
 
 
@@ -115,6 +129,11 @@ def format_report(result: GenerationResult, job_id: str = "", saved_to: str | No
         f"largest call  {_n(usage.largest_call_tokens)} tokens (input+output)",
         f"per call      {calls_detail}  (input+output)",
     ]
+    usd, usd_per_hour = cost(result)
+    if usd is not None:
+        lines.append(
+            f"cost          US$ {usd:.4f}" + (f" · US$ {usd_per_hour:.4f} per hour of meeting" if usd_per_hour else "")
+        )
     if usage.estimated:
         lines.append("note          ESTIMATED from characters: the provider reported no token usage")
     if saved_to:

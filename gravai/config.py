@@ -87,6 +87,15 @@ class Settings(BaseSettings):
         ),
         alias="LEAVE_WHEN_ALONE_SECONDS",
     )
+    LOBBY_TIMEOUT_SECONDS: int = Field(
+        600,
+        ge=0,
+        description=(
+            "The bot gives up after waiting this long in the Teams lobby without being let in; the job then "
+            "fails with 'not_admitted'. 0 disables it: the bot waits until MAX_RECORDING_SECONDS"
+        ),
+        alias="LOBBY_TIMEOUT_SECONDS",
+    )
     MAX_CONCURRENT_RECORDINGS: int = Field(
         3,
         ge=1,
@@ -139,6 +148,14 @@ class Settings(BaseSettings):
             "DeepInfra: https://api.deepinfra.com/v1/openai)"
         ),
         alias="LLM_BASE_URL",
+    )
+    ADMIN_API_KEY: str = Field(
+        "",
+        description=(
+            "Extra key for the LLM settings (/minutes/settings/llm), sent in the X-Admin-Key header. Empty: those "
+            "endpoints are protected only by API_KEY, like the rest of the API"
+        ),
+        alias="ADMIN_API_KEY",
     )
     LLM_API_KEY: str = Field(
         "", description="API key of the online provider; sent as 'Authorization: Bearer <key>'", alias="LLM_API_KEY"

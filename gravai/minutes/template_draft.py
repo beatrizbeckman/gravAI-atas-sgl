@@ -19,9 +19,8 @@ import unicodedata
 
 import requests
 
-from gravai.config import Settings
 from gravai.legacy.llm_analyser.utils import extract_json_from_response
-from gravai.minutes import llm
+from gravai.minutes import llm, llm_settings
 from gravai.minutes.custom_template import MAX_SECTIONS, CustomSpec
 from gravai.minutes.generate import MinutesError
 from gravai.minutes.labels_en import english
@@ -187,7 +186,7 @@ def translate_labels(texts: list[str]) -> list[str]:
     missing = [i for i, t in enumerate(out) if not t]
     if not missing:
         return out
-    if Settings().LLM_PROVIDER == "fake":  # no LLM: the Portuguese stays alone in the minutes
+    if llm_settings.effective().LLM_PROVIDER == "fake":  # no LLM: the Portuguese stays alone in the minutes
         for i in missing:
             out[i] = texts[i]
         return out

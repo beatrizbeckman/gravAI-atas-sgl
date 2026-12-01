@@ -2,7 +2,7 @@
 
 Contrato HTTP para gerar atas de reunião (`.docx`) a partir de transcrições ou gravações feitas pelo GravAI. Este documento é a referência para qualquer cliente da API: a página de demonstração do próprio GravAI, o SGL ou um script.
 
-Versão do contrato: **1.7** (30/11/2026). Mudanças incompatíveis sobem a versão principal (2.0); acréscimos que não quebram clientes antigos sobem a secundária. Implementado em `gravai/api/minutes.py`; o Swagger em `/docs` mostra os schemas exatos.
+Versão do contrato: **1.8** (01/12/2026). Mudanças incompatíveis sobem a versão principal (2.0); acréscimos que não quebram clientes antigos sobem a secundária. Implementado em `gravai/api/minutes.py`; o Swagger em `/docs` mostra os schemas exatos.
 
 | Versão | O que mudou |
 |---|---|
@@ -14,6 +14,7 @@ Versão do contrato: **1.7** (30/11/2026). Mudanças incompatíveis sobem a vers
 | 1.5 (09/11/2026) | `result` traz `llm_calls` e `llm_usage`: os tokens que a ata gastou no LLM (4.1). Cada ata também aparece no log da API e numa linha de `<SAVE_DIR>/llm_usage.csv`. Tamanho de cada parte da transcrição configurável (`LLM_MAX_CHARS`, padrão 12 mil caracteres, antes 24 mil fixos), para caber no plano gratuito da Groq; um pedido maior que o limite por minuto do plano falha na hora com `llm_unreachable`, em vez de esperar as novas tentativas. |
 | 1.6 (19/11/2026) | Os três templates fixos abrem com a seção opcional `resumo_topicos` (lista curta de tópicos; 2, 4.4): na junção das partes ela é refeita, não concatenada, e no `.docx` não aparece quando vem vazia. O template `professores` deixou de ter os campos de cabeçalho `professores` e `tipo` (2); se vierem, são ignorados. Quando as atas parciais não cabem num pedido, a junção é feita em etapas (`llm_calls` conta cada etapa, 4.1). |
 | 1.7 (30/11/2026) | "Word próprio": a ata pode sair no Word da própria pessoa (`POST /minutes/templates/docx` e a prévia, 3.8; campo `custom.base_docx`, 3.4). Download em PDF (`GET /minutes/jobs/{id}/download?format=pdf`, 4.3), convertido pelo LibreOffice (`SOFFICE_PATH`, 7). Títulos, campos e colunas do `.docx` saem em português e, em itálico, em inglês ("DECISÕES / *DECISIONS*"); o conteúdo é escrito no idioma da transcrição. Inglês opcional nos modelos personalizados (`title_en`, `label_en`, 3.4), proposto pelo rascunho (3.7) e por `POST /minutes/templates/translate` (3.7). Idioma falado na reunião em `record-and-generate` (`language`, 3.3). Os templates `dell` e `professores` deixaram de ter o campo `numero` (Ata nº); se vier, é ignorado. |
+| 1.8 (01/12/2026) | Cada cenário de falha tem o próprio código: `not_admitted` (o bot não foi admitido: recusado, a reunião acabou ou `LOBBY_TIMEOUT_SECONDS` na sala de espera), `join_cancelled` (cancelado na sala de espera), `join_failed` (o link não abriu a reunião), `no_audio` (o bot entrou, mas nada foi gravado ou ninguém falou); `recording_failed` fica só para a gravação que parou com erro (4.1). Etapa nova `joining` antes de `recording`: o bot está abrindo a reunião ou esperando na sala de espera. `POST /minutes/jobs/{id}/stop` em `joining` cancela a entrada (4.6). `POST /minutes/jobs/{id}/retry` refaz um job que falhou: o bot entra de novo quando nada foi gravado, ou transcreve/gera de novo a partir da gravação guardada (4.8). `participants` aceita `{"name", "institution"}` e a ata mostra "Nome (Instituição)" (3). Provedor, modelo, chave e preço do LLM escolhidos por tela (`/minutes/settings/llm`, 3.9, com `ADMIN_API_KEY`); com preço, `llm_usage` traz `cost_usd` e `cost_per_meeting_hour_usd` (4.1). |
 
 ---
 
@@ -118,7 +119,7 @@ Os três `POST` compartilham o bloco de **especificação da ata**:
 | `template` | string | sim | `dell`, `professores`, `daily` ou `custom`. |
 | `header` | objeto | sim | Chaves conforme `GET /minutes/templates`. Faltando campo obrigatório → `422`. Chaves desconhecidas são ignoradas. |
 | `project_id` | string (1 a 100 caracteres) | não | Identificador do projeto no sistema cliente (no SGL, o id do projeto). A API não interpreta: só guarda no job e permite listar por ele (4.5). Omitido → `null`. Ver 3.5. |
-| `participants` | lista de strings | não | Nomes a listar na ata. Quando omitido, a API usa os falantes da transcrição. Quando informado, substitui a lista da transcrição **só na seção de participantes**; os nomes dentro do texto continuam sendo os da transcrição. |
+| `participants` | lista de strings ou de `{"name", "institution"}` | não | Nomes a listar na ata. Quando omitido, a API usa os falantes da transcrição. Quando informado, substitui a lista da transcrição **só na seção de participantes**; os nomes dentro do texto continuam sendo os da transcrição. Com `institution` (opcional, até 120 caracteres), a ata mostra "Nome (Instituição)"; dá para misturar strings e objetos na mesma lista. `result.participants` traz só os nomes. |
 | `custom` | objeto | só quando `template = "custom"` | Ver 3.4. |
 | `callback_url` | URL `http`/`https` | não | Para onde a API faz um `POST` com o job quando ele terminar (`done` ou `failed`). Ver 4.7. |
 
@@ -398,6 +399,22 @@ A pessoa envia uma ata em Word que já usa, e as próximas atas saem **nesse mes
 
 ---
 
+### 3.9 `/minutes/settings/llm` — o LLM escolhido por tela (administradores)
+
+Troca o provedor e o modelo que escrevem as atas sem mexer no `.env` nem reiniciar a API: vale a partir da próxima chamada ao LLM. O que é salvo aqui fica em `<SAVE_DIR>/llm_settings.json`, no servidor, e passa por cima de `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL` e `LLM_API_KEY`; sem nada salvo, vale o `.env`.
+
+Acesso: além da `X-API-Key` (1.1), quando `ADMIN_API_KEY` está definida, estes endpoints exigem o cabeçalho `X-Admin-Key` com ela (`403` sem ele). No SGL, só administradores veem a tela, e quem chama o GravAI é o servidor do SGL.
+
+| Método e caminho | O que faz |
+|---|---|
+| `GET /minutes/settings/llm` | O que está valendo: `source` (`screen` ou `env`), `provider`, `provider_label`, `base_url`, `model`, `api_key_set`, `api_key_hint` (só os 4 últimos caracteres, ex.: `"…9876"`), `price_input_per_mtok`, `price_output_per_mtok`, `updated_at` e a lista `providers` (`id`, `label`, `base_url`). **A chave nunca volta.** |
+| `PUT /minutes/settings/llm` | Salva `{provider, model, base_url?, api_key?, price_input_per_mtok?, price_output_per_mtok?}`. `provider`: `groq`, `openai`, `gemini`, `deepinfra`, `openrouter`, `ollama` ou `custom` (este exige `base_url`; no `ollama`, `base_url` é o endereço do servidor). Sem `api_key`, mantém a chave já salva para o mesmo provedor; a chave de um provedor nunca é mandada para outro. Responde como o `GET`. `422` para provedor desconhecido. |
+| `DELETE /minutes/settings/llm` | Volta ao `.env`. |
+| `POST /minutes/settings/llm/test` | Mesmo corpo do `PUT`, **sem salvar**: manda um pedido curto ao modelo. `200` `{ok, model, seconds, reply}`; `502` com o erro do provedor (chave errada, modelo inexistente, sem saldo). |
+| `GET /minutes/settings/llm/models?provider=&base_url=` | O catálogo do provedor (`GET {base_url}/models`, ou `/api/tags` no Ollama), para escolher o modelo numa lista. `502` se o provedor não responder. |
+
+Preço (US$ por milhão de tokens de entrada e de saída): opcional. Com ele, cada ata informa `cost_usd` e `cost_per_meeting_hour_usd` em `result.llm_usage` (4.1) e nas colunas de mesmo nome de `llm_usage.csv`.
+
 ## 4. Acompanhar jobs
 
 ### 4.1 Objeto de job
@@ -445,10 +462,10 @@ Todas as respostas que envolvem job têm este formato:
 | `id` | UUID do job. |
 | `kind` | `from_transcript`, `from_recording` ou `record_and_generate`. |
 | `status` | `queued` (na fila), `running` (executando), `done` (ata pronta), `failed` (erro; ver `error`). |
-| `stage` | Só quando `running`: `recording`, `waiting` (gravada, esperando a vez de transcrever), `transcribing`, `normalizing`, `generating` (LLM), `rendering` (docx). `null` nos outros status. |
+| `stage` | Só quando `running`: `joining` (o bot está abrindo a reunião ou esperando ser admitido na sala de espera), `recording` (o bot está dentro da reunião, gravando), `waiting` (gravada, esperando a vez de transcrever), `transcribing`, `normalizing`, `generating` (LLM), `rendering` (docx). `null` nos outros status. |
 | `template`, `header`, `project_id` | Ecos da requisição (`project_id` é `null` quando não foi enviado). |
 | `created_at`, `updated_at`, `finished_at` | ISO 8601 em UTC. `finished_at` é `null` até `done`/`failed`. |
-| `result` | `null` até `done`. `parts` é em quantas partes a transcrição foi dividida para o LLM (1 = coube de uma vez; partes de até `LLM_MAX_CHARS` caracteres, 12 mil por padrão). `llm_calls` conta os pedidos ao LLM (uma por parte, mais a junção quando há mais de uma, que pode ter várias etapas em reuniões longas, mais as novas tentativas). `llm_usage` soma os tokens desses pedidos, como o provedor informou: `prompt_tokens` (entrada), `completion_tokens` (saída, incluindo `reasoning_tokens`, o raciocínio dos modelos gpt-oss), `total_tokens`, `largest_call_tokens` (o maior pedido, entrada mais saída), `largest_prompt_tokens` (a maior entrada de um pedido, que precisa caber no limite de tokens por minuto do plano: 8.000 no gratuito da Groq) e `meeting_minutes` (duração da transcrição). `estimated: true` quando o provedor não informou o uso (provedor `fake`) e os números foram estimados por caracteres (cerca de 4 por token). Jobs anteriores à 1.5 não têm esses dois campos. |
+| `result` | `null` até `done`. `parts` é em quantas partes a transcrição foi dividida para o LLM (1 = coube de uma vez; partes de até `LLM_MAX_CHARS` caracteres, 12 mil por padrão). `llm_calls` conta os pedidos ao LLM (uma por parte, mais a junção quando há mais de uma, que pode ter várias etapas em reuniões longas, mais as novas tentativas). `llm_usage` soma os tokens desses pedidos, como o provedor informou: `prompt_tokens` (entrada), `completion_tokens` (saída, incluindo `reasoning_tokens`, o raciocínio dos modelos gpt-oss), `total_tokens`, `largest_call_tokens` (o maior pedido, entrada mais saída), `largest_prompt_tokens` (a maior entrada de um pedido, que precisa caber no limite de tokens por minuto do plano: 8.000 no gratuito da Groq) e `meeting_minutes` (duração da transcrição). `estimated: true` quando o provedor não informou o uso (provedor `fake`) e os números foram estimados por caracteres (cerca de 4 por token). Com o preço do modelo salvo na tela de IA (3.9), também `cost_usd` (custo da ata em dólares) e `cost_per_meeting_hour_usd` (o mesmo custo levado a uma hora de reunião). Jobs anteriores à 1.5 não têm esses dois campos. |
 | `error` | `null` exceto em `failed`. Objeto `{"code": "...", "message": "..."}`. |
 
 Códigos de `error.code`:
@@ -458,8 +475,12 @@ Códigos de `error.code`:
 | `llm_unreachable` | O LLM não respondeu ou recusou a chamada: provedor online fora do ar, chave ausente ou inválida, sem saldo (402), limite de uso (429) mesmo depois de esperar e tentar de novo (pausas de 20, 40, 60, 90 e 120 s), tempo esgotado; um pedido maior que o limite de tokens por minuto do plano (413 com `Requested` acima do `Limit`), que falha na hora, sem novas tentativas, e pede para baixar `LLM_MAX_CHARS`; ou servidor Ollama fora do ar / modelo não baixado. `message` traz o motivo. | Avisar o operador; tentar de novo mais tarde. |
 | `llm_invalid_response` | O modelo não devolveu JSON válido ou deixou seção obrigatória vazia, mesmo após as tentativas. | Tentar de novo; se persistir, revisar a transcrição (muito curta ou sem conteúdo). |
 | `empty_transcript` | Após a normalização não sobrou nenhuma fala. | Checar a gravação/transcrição. |
-| `transcription_failed` | Whisper falhou ou não respondeu. | Avisar o operador. |
-| `recording_failed` | Bot não entrou na reunião, foi rejeitado ou removido. | Checar o link e se o bot foi admitido. |
+| `transcription_failed` | Whisper falhou ou não respondeu. A gravação continua guardada. | "Reprocessar transcrição" (`retry`, 4.8). |
+| `not_admitted` | O bot ficou na sala de espera e não entrou: alguém recusou, a reunião acabou ou passou `LOBBY_TIMEOUT_SECONDS` (padrão 10 min). Nada foi gravado. `message` começa com o motivo (`rejected` ou `lobby_timeout`). | "Entrar novamente na reunião" (`retry`, 4.8). |
+| `join_cancelled` | A entrada foi cancelada (`stop`) enquanto o bot esperava na sala de espera. Nada foi gravado. | "Entrar novamente na reunião" (`retry`). |
+| `join_failed` | O link não abriu a reunião (Teams fora do ar, link errado, tela de entrada não apareceu). | Conferir o link; "Entrar novamente" (`retry`). |
+| `recording_failed` | O bot entrou, mas a gravação parou com erro; ou não havia gravador livre. | Mostrar o detalhe; enviar o bot de novo se a reunião continua (`retry`). |
+| `no_audio` | O bot esteve na reunião, mas nenhum áudio foi capturado ou ninguém falou. | Mostrar "Nenhum áudio registrado". `retry` responde `409`. |
 | `internal` | Qualquer outro erro. `message` tem o detalhe. | Reportar. |
 
 ### 4.2 `GET /minutes/jobs/{id}`
@@ -525,10 +546,25 @@ Exemplo: `GET /minutes/jobs?project_id=sgl-42&status=done&limit=50`.
 
 O botão "Encerrar reunião": o bot sai do Teams e o job continua normalmente (transcrição, ata). Sem corpo. Responde `202` com o objeto de job (ainda em `running · recording`; a etapa muda nos segundos seguintes).
 
+Em `running · joining` (bot na sala de espera) é o botão "Cancelar": o bot desiste de entrar e o job termina `failed` com `join_cancelled`.
+
 - `404`: job não existe.
 - `409`: o job não está gravando (outro tipo, ainda na fila, ou já em outra etapa), ou o bot ainda está abrindo o Teams; neste caso, tentar de novo em alguns segundos.
 
-O pedido é atendido quando o bot já está dentro da reunião (ele confere a cada segundo). Se ainda estiver na sala de espera, sai assim que for admitido.
+O bot confere o pedido a cada segundo, na sala de espera e dentro da reunião.
+
+### 4.8 `POST /minutes/jobs/{id}/retry`
+
+Refaz um job `failed`, com o mesmo `id`, template, cabeçalho e participantes. Sem corpo. Responde `202` com o objeto de job.
+
+| O job falhou… | O que o retry faz | Estado depois |
+|---|---|---|
+| sem gravação (`not_admitted`, `join_cancelled`, `join_failed`, `recording_failed`) | O bot entra de novo na reunião ("Entrar novamente na reunião"). | `queued` |
+| com a gravação guardada (`transcription_failed`, `empty_transcript`, `llm_*`, `internal`) | Transcreve de novo e gera a ata; se o Whisper já tinha terminado, reaproveita a transcrição e só gera ("Gerar ata novamente"). A reunião não é gravada de novo. | `running · waiting` |
+| `from-transcript` ou `from-recording` | Gera de novo a partir da mesma entrada. | `queued` |
+
+- `404`: job não existe.
+- `409`: o job não está `failed`; `no_audio` (não há o que processar); a gravação não está mais no servidor; ou todos os gravadores estão ocupados.
 
 ### 4.7 Aviso de conclusão (`callback_url`)
 
@@ -646,9 +682,11 @@ async function waitForJob(id) {
 | `LLM_TIMEOUT_SECONDS` | Tempo máximo de uma chamada ao LLM; estourar vira `failed` com `llm_unreachable`. |
 | `MAX_RECORDING_SECONDS` | Teto padrão de `record-and-generate`. |
 | `LEAVE_WHEN_ALONE_SECONDS` | Segundos sozinho na chamada antes de o bot sair (padrão 120; `0` desliga). |
+| `LOBBY_TIMEOUT_SECONDS` | Segundos na sala de espera do Teams antes de o bot desistir (`not_admitted`; padrão 600; `0` = sem limite). |
 | `MAX_CONCURRENT_RECORDINGS` | Quantas reuniões o servidor grava ao mesmo tempo (padrão 3). Cada uma abre um Chromium (~0,5 GB de RAM); ajustar à memória do servidor. |
 | `SAVE_DIR` | Onde as gravações e os `.docx` são salvos, e os Word próprios enviados (`minutes/bases/`, 3.8). |
 | `SOFFICE_PATH` | O `soffice` do LibreOffice, usado no PDF (4.3). Vazio (padrão): procura no PATH e nas pastas de instalação comuns. A imagem Docker já tem o LibreOffice; sem ele o PDF responde `503`. |
+| `ADMIN_API_KEY` | Chave extra das configurações de IA (`X-Admin-Key`, 3.9). Vazia (padrão): só a `API_KEY` protege. |
 | `API_KEY` | Chave exigida no cabeçalho `X-API-Key` (1.1) e enviada nos avisos de `callback_url` (4.7). Vazia (padrão): API aberta. Gerar com `python -c "import secrets; print(secrets.token_urlsafe(32))"`. |
 | `TIMEZONE` | Fuso usado para escrever data e horário da gravação no cabeçalho (3.3). Padrão `America/Fortaleza` (Campina Grande, UTC−3). |
 

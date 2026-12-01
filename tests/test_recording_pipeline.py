@@ -9,7 +9,9 @@ def test_request_stop_sets_the_event_of_that_recording_only(monkeypatch):
     seen = {}
 
     class FakeRecorder:
-        def record_meeting_with_ws_audio_server(self, meeting_url, max_seconds=None, stop_event=None):
+        def record_meeting_with_ws_audio_server(
+            self, meeting_url, max_seconds=None, stop_event=None, admitted_event=None
+        ):
             # While "recording", the API asks to stop this job; another key is not affected.
             assert pipeline.request_stop("other-job") is False
             assert pipeline.request_stop("job-1") is True
@@ -30,7 +32,9 @@ def test_meetings_record_at_the_same_time_up_to_the_limit(monkeypatch):
     leave = threading.Event()
 
     class FakeRecorder:
-        def record_meeting_with_ws_audio_server(self, meeting_url, max_seconds=None, stop_event=None):
+        def record_meeting_with_ws_audio_server(
+            self, meeting_url, max_seconds=None, stop_event=None, admitted_event=None
+        ):
             inside.wait(timeout=5)
             leave.wait(timeout=5)
             return f"/tmp/{meeting_url[-1]}_tracks"

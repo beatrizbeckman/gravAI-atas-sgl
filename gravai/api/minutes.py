@@ -7,13 +7,14 @@ work itself happens in the jobs worker (jobs/).
 import os
 from typing import Any, Literal
 
+import requests
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import AnyHttpUrl, BaseModel, Field, model_validator
 
-from gravai.api.security import require_api_key
+from gravai.api.security import require_admin_key, require_api_key
 from gravai.jobs.runtime import JobsRuntime
-from gravai.minutes import docx_base, llm, pdf
+from gravai.minutes import docx_base, llm, llm_settings, pdf
 from gravai.minutes.custom_template import CustomSpec
 from gravai.minutes.generate import MinutesError, missing_header_fields, prepare_utterances, resolve_template
 from gravai.minutes.meeting_time import fillable_fields
@@ -39,13 +40,21 @@ class UtteranceIn(BaseModel):
     text: str
 
 
+class Participant(BaseModel):
+    """A participant with the institution shown next to the name in the minutes ("Ana Lima (UFCG)")."""
+
+    name: str = Field(min_length=1, max_length=200)
+    institution: str | None = Field(default=None, max_length=120)
+
+
 class MinutesRequest(BaseModel):
     """The block shared by the three POST endpoints (contract section 3)."""
 
     template: str
     header: dict[str, Any]
     project_id: str | None = Field(default=None, min_length=1, max_length=100)
-    participants: list[str] | None = None
+    # Plain names, or {name, institution}; both can be mixed in the same list.
+    participants: list[str | Participant] | None = None
     custom: CustomSpec | None = None
     # Webhook: where to POST the job when it finishes (done or failed). See jobs/callback.py.
     callback_url: AnyHttpUrl | None = None
@@ -70,7 +79,11 @@ class MinutesRequest(BaseModel):
     def job_params(self) -> dict:
         params: dict = {}
         if self.participants:
-            params["participants"] = self.participants
+            people = [p if isinstance(p, Participant) else Participant(name=p) for p in self.participants]
+            params["participants"] = [p.name for p in people]
+            institutions = {p.name: p.institution.strip() for p in people if p.institution and p.institution.strip()}
+            if institutions:
+                params["institutions"] = institutions
         if self.custom is not None:
             params["custom"] = self.custom.model_dump(exclude_none=True)
         if self.callback_url is not None:
@@ -301,9 +314,13 @@ def get_job(job_id: str, request: Request) -> dict:
 
 @router.post("/jobs/{job_id}/stop", status_code=202)
 def stop_recording(job_id: str, request: Request) -> dict:
-    """The "end meeting" button: the bot leaves, then the job transcribes and generates as usual."""
+    """
+    The "end meeting" button: the bot leaves, then the job transcribes and generates as usual.
+    While the bot still waits in the lobby (stage "joining") it cancels the join instead: the
+    job fails with "join_cancelled".
+    """
     job = _get_job(request, job_id)
-    if job.kind != "record_and_generate" or job.status != "running" or job.stage != "recording":
+    if job.kind != "record_and_generate" or job.status != "running" or job.stage not in ("joining", "recording"):
         raise HTTPException(
             status_code=409,
             detail=f"job is not recording a meeting (kind {job.kind}, status {job.status}, stage {job.stage})",
@@ -313,6 +330,49 @@ def stop_recording(job_id: str, request: Request) -> dict:
             status_code=409, detail="the bot is still starting the recording; try again in a few seconds"
         )
     return job.public()
+
+
+# Failures where running the job again cannot help: nothing was recorded to process.
+_NOT_RETRYABLE = ("no_audio",)
+
+
+@router.post("/jobs/{job_id}/retry", status_code=202)
+def retry_job(job_id: str, request: Request) -> dict:
+    """
+    Runs a failed job again, keeping its id, template, header and participants.
+
+    - record_and_generate that never recorded (not_admitted, join_cancelled, join_failed,
+      recording_failed): the bot joins the meeting again ("join again").
+    - record_and_generate with a recording on disk (transcription_failed, empty_transcript,
+      llm_*, internal): transcribes again, or reuses the transcription when whisper had
+      finished, and generates the minutes again. The meeting is not recorded again.
+    - from_transcript and from_recording: generated again from the same input.
+    """
+    runtime = _jobs(request)
+    job = _get_job(request, job_id)
+    if job.status != "failed":
+        raise HTTPException(status_code=409, detail=f"only failed jobs can be retried (job is {job.status})")
+    code = job.error.code if job.error else None
+    if code in _NOT_RETRYABLE:
+        raise HTTPException(status_code=409, detail=f"nothing to process again ({code}): no audio was recorded")
+    reset = {"error": None, "finished_at": None, "result": None, "stage": None}
+    if job.kind == "record_and_generate" and "tracks_dir" not in job.params:
+        if _recorders_full(runtime):
+            raise HTTPException(
+                status_code=409,
+                detail=f"All {recording_pipeline.max_recordings()} recorders are busy. Try again in a while.",
+            )
+        runtime.store.update(job.id, status="queued", **reset)
+    elif job.kind == "record_and_generate":
+        if not os.path.isdir(job.params["tracks_dir"]):
+            raise HTTPException(status_code=409, detail="the recording of this meeting is no longer on the server")
+        runtime.store.update(
+            job.id, status="running", **{**reset, "stage": "waiting"}, params={**job.params, "retry": True}
+        )
+    else:
+        runtime.store.update(job.id, status="queued", **reset)
+    runtime.worker.submit(job.id)
+    return runtime.store.get(job.id).public()
 
 
 @router.get("/jobs/{job_id}/result")
@@ -341,3 +401,88 @@ def download(job_id: str, request: Request, format: Literal["docx", "pdf"] = Que
     except pdf.PdfFailed as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return FileResponse(pdf_file, media_type=PDF_MEDIA_TYPE, filename=os.path.splitext(filename)[0] + ".pdf")
+
+
+# ------------------------------------------------------- LLM settings (admin)
+# The LLM is chosen on screen instead of in .env (contract 3.9). The key is stored on the
+# server and never returned; with ADMIN_API_KEY set, only who has it reaches these endpoints.
+
+_admin = [Depends(require_admin_key)]
+
+
+class LLMSettingsRequest(BaseModel):
+    provider: str
+    model: str = Field(min_length=1, max_length=200)
+    base_url: str | None = Field(default=None, max_length=300)
+    # Omitted or empty: keeps the key saved before for the same provider (or the .env one for its address).
+    api_key: str | None = Field(default=None, max_length=500)
+    price_input_per_mtok: float | None = Field(default=None, ge=0)
+    price_output_per_mtok: float | None = Field(default=None, ge=0)
+
+    def choice(self) -> llm_settings.LLMChoice:
+        if self.provider not in llm_settings.PROVIDERS:
+            raise HTTPException(status_code=422, detail=f"unknown provider '{self.provider}'")
+        return llm_settings.LLMChoice(**{**self.model_dump(), "api_key": (self.api_key or "").strip() or None})
+
+
+@router.get("/settings/llm", dependencies=_admin)
+def get_llm_settings() -> dict:
+    return llm_settings.public_view()
+
+
+@router.put("/settings/llm", dependencies=_admin)
+def put_llm_settings(body: LLMSettingsRequest) -> dict:
+    try:
+        llm_settings.save(body.choice())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return llm_settings.public_view()
+
+
+@router.delete("/settings/llm", dependencies=_admin)
+def delete_llm_settings() -> dict:
+    """Back to the LLM of .env."""
+    llm_settings.clear()
+    return llm_settings.public_view()
+
+
+@router.post("/settings/llm/test", dependencies=_admin)
+def test_llm_settings(body: LLMSettingsRequest) -> dict:
+    """Sends one tiny request with this choice (not saved) and says if the provider answered."""
+    choice = body.choice()
+    if choice.provider == "custom" and not choice.base_url:
+        raise HTTPException(status_code=422, detail="base_url is required for a custom provider")
+    settings = llm_settings.for_trying(choice)
+    try:
+        reply = llm.generate_reply(
+            "Você testa a conexão com um modelo de linguagem.",
+            "Responda só com a palavra: ok",
+            rate_limit_waits=(),
+            settings=settings,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"{exc.__class__.__name__}: {exc}") from exc
+    return {"ok": True, "model": reply.model, "seconds": reply.seconds, "reply": (reply.content or "")[:200]}
+
+
+@router.get("/settings/llm/models", dependencies=_admin)
+def list_llm_models(provider: str = Query(...), base_url: str | None = Query(None, max_length=300)) -> dict:
+    """The provider's model catalog (GET {base_url}/models), to pick the model from a list."""
+    if provider not in llm_settings.PROVIDERS:
+        raise HTTPException(status_code=422, detail=f"unknown provider '{provider}'")
+    settings = llm_settings.for_trying(llm_settings.LLMChoice(provider=provider, model="-", base_url=base_url))
+    try:
+        if settings.LLM_PROVIDER == "ollama":
+            response = requests.get(f"{settings.OLLAMA_HOST.rstrip('/')}/api/tags", timeout=10)
+            response.raise_for_status()
+            ids = [m["name"] for m in response.json().get("models", [])]
+        else:
+            headers = {"Authorization": f"Bearer {settings.LLM_API_KEY}"} if settings.LLM_API_KEY else {}
+            response = requests.get(f"{settings.LLM_BASE_URL.rstrip('/')}/models", headers=headers, timeout=10)
+            response.raise_for_status()
+            ids = [m["id"] for m in response.json().get("data", []) if m.get("id")]
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail=f"could not list the models: {exc.__class__.__name__}: {exc}"
+        ) from exc
+    return {"models": sorted(set(ids))}
