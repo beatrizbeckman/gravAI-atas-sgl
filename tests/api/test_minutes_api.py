@@ -1,3 +1,4 @@
+import io
 import json
 import time
 
@@ -5,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from gravai.api.minutes import router
+from gravai.api.minutes import DOCX_MEDIA_TYPE, router
 from gravai.jobs.runtime import JobsRuntime
 from gravai.jobs.store import JobStore
 
@@ -57,11 +58,10 @@ def test_templates_lists_every_template_with_its_header_fields(client):
     assert dell["name"] == "Ata Dell" and dell["description"]
     assert [(h["key"], h["required"]) for h in dell["header"]] == [
         ("projeto", True),
-        ("numero", False),
         ("data", True),
         ("horario", False),
     ]
-    assert dell["header"][2]["format"] == "DD/MM/AAAA"
+    assert dell["header"][1]["format"] == "DD/MM/AAAA"
     assert dell["participants"] == {"source": "transcript", "label": "Participantes"}
     assert {s["key"] for s in dell["sections"]} >= {"topicos", "decisoes", "plano_acao"}
     prof = next(t for t in data if t["id"] == "professores")
@@ -376,3 +376,108 @@ def test_end_to_end_with_the_worker_thread_and_polling(client, runtime, dell_bod
         assert client.get(job["result"]["download_url"]).status_code == 200
     finally:
         runtime.worker.stop(timeout=5)
+
+
+# --------------------------------------------------- own Word file (3.8) and PDF (4.3)
+
+
+def _lab_docx() -> bytes:
+    from tests.minutes.test_docx_base import lab_minutes
+
+    return lab_minutes()
+
+
+def test_own_word_file_upload_preview_and_minutes_written_into_it(client, runtime, short_meeting):
+    from docx import Document
+
+    up = client.post("/minutes/templates/docx", files={"file": ("Ata Semanal Lab.docx", _lab_docx())})
+    assert up.status_code == 201, up.text
+    data = up.json()
+    assert data["mode"] == "automatic" and data["custom"]["name"] == "Ata Semanal Lab"
+    assert [s["key"] for s in data["custom"]["sections"]] == ["pauta", "discussao", "tarefas", "proxima_reuniao"]
+    base_id = data["base_docx"]
+
+    preview = client.get(f"/minutes/templates/docx/{base_id}/preview?sections=pauta")
+    assert preview.status_code == 200 and preview.headers["content-type"] == DOCX_MEDIA_TYPE
+    assert client.get(f"/minutes/templates/docx/{'0' * 32}/preview").status_code == 404
+
+    body = {**short_meeting, "template": "custom", "custom": data["custom"]}
+    job = client.post("/minutes/from-transcript", json=body).json()
+    assert runtime.worker.run(job["id"]).status == "done"
+    doc = Document(io.BytesIO(client.get(f"/minutes/jobs/{job['id']}/download").content))
+    assert doc.sections[0].header.paragraphs[0].text == "LABORATÓRIO X · UFCG"
+    assert doc.paragraphs[-1].text.startswith("____")
+    assert "Item antigo" not in "\n".join(p.text for p in doc.paragraphs)
+
+
+def test_own_word_file_errors(client, short_meeting):
+    assert client.post("/minutes/templates/docx", files={"file": ("ata.pdf", b"%PDF-1.4")}).status_code == 422
+    custom = {
+        "base_docx": "f" * 32,
+        "sections": [{"key": "pauta", "title": "Pauta", "type": "bullets", "instructions": "x"}],
+    }
+    r = client.post("/minutes/from-transcript", json={**short_meeting, "template": "custom", "custom": custom})
+    assert r.status_code == 422 and "was not found" in r.text
+
+
+def test_pdf_download(client, runtime, short_meeting, monkeypatch, dell_body):
+    job = client.post("/minutes/from-transcript", json={**dell_body, "utterances": short_meeting["utterances"]}).json()
+    runtime.worker.run(job["id"])
+
+    monkeypatch.setattr("gravai.minutes.pdf.soffice_path", lambda: None)
+    r = client.get(f"/minutes/jobs/{job['id']}/download?format=pdf")
+    assert r.status_code == 503 and "LibreOffice" in r.json()["detail"]
+
+    def fake_convert(docx_path, timeout=120):
+        path = docx_path[:-5] + ".pdf"
+        with open(path, "wb") as f:
+            f.write(b"%PDF-1.4 fake")
+        return path
+
+    monkeypatch.setattr("gravai.minutes.pdf.docx_to_pdf", fake_convert)
+    r = client.get(f"/minutes/jobs/{job['id']}/download?format=pdf")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    assert r.headers["content-disposition"].endswith('.pdf"') and r.content.startswith(b"%PDF")
+    assert client.get(f"/minutes/jobs/{job['id']}/download?format=odt").status_code == 422
+
+
+def test_record_and_generate_takes_the_spoken_language(client, runtime):
+    body = {"template": "daily", "header": {"projeto": "X"}, "meeting_url": "https://teams.live.com/meet/1"}
+    assert client.post("/minutes/record-and-generate", json={**body, "language": "fr"}).status_code == 422
+    created = client.post("/minutes/record-and-generate", json={**body, "language": "en"})
+    assert runtime.store.get(created.json()["id"]).params["language"] == "en"
+
+
+def test_translate_titles_typed_by_hand(client, monkeypatch):
+    # The glossary answers the common ones without the LLM; the fake provider leaves the rest as they are.
+    r = client.post("/minutes/templates/translate", json={"texts": ["Decisões", "Riscos do cliente"]})
+    assert r.status_code == 200 and r.json()["translations"] == ["Decisions", "Riscos do cliente"]
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setattr(
+        "gravai.minutes.template_draft.llm.generate",
+        lambda system, user, rate_limit_waits=None: '{"translations": ["Customer risks"]}',
+    )
+    r = client.post("/minutes/templates/translate", json={"texts": ["PLANO DE AÇÃO", "Riscos do cliente"]})
+    assert r.json()["translations"] == ["ACTION PLAN", "Customer risks"]
+    assert client.post("/minutes/templates/translate", json={"texts": [""]}).status_code == 422
+
+
+def test_custom_sections_show_their_english_in_the_word_file(client, runtime, short_meeting):
+    from docx import Document
+
+    custom = {
+        "sections": [
+            {
+                "key": "riscos",
+                "title": "Riscos do cliente",
+                "title_en": "Customer risks",
+                "type": "bullets",
+                "instructions": "x",
+            },
+            {"key": "decisoes", "title": "Decisões", "type": "bullets", "instructions": "x"},
+        ]
+    }
+    job = client.post("/minutes/from-transcript", json={**short_meeting, "template": "custom", "custom": custom}).json()
+    runtime.worker.run(job["id"])
+    texts = [p.text for p in Document(io.BytesIO(client.get(f"/minutes/jobs/{job['id']}/download").content)).paragraphs]
+    assert "Riscos do cliente / Customer risks" in texts and "Decisões / Decisions" in texts

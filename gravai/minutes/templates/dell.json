@@ -10,7 +10,6 @@
   "tone": "Formal e impessoal, como documento corporativo. Terceira pessoa, voz ativa, frases curtas, sem gírias e sem opinião de quem redige. Registrar fatos, decisões e responsáveis; não reproduzir a conversa.",
   "header": [
     {"key": "projeto", "label": "Projeto", "source": "request", "required": true},
-    {"key": "numero", "label": "Ata nº", "source": "request", "format": "000"},
     {"key": "data", "label": "Data", "source": "request", "format": "DD/MM/AAAA", "required": true},
     {"key": "horario", "label": "Horário", "source": "request", "format": "HH:MM – HH:MM"}
   ],

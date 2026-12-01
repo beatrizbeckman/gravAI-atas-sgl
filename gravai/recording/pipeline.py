@@ -91,16 +91,17 @@ def slice_tracks(tracks_dir: str) -> tuple[str, Session]:
     return metadata_path, session
 
 
-def transcribe_tracks(tracks_dir: str, session: Session) -> TranscriptedSession:
+def transcribe_tracks(tracks_dir: str, session: Session, language: str | None = None) -> TranscriptedSession:
     """Runs whisper on every participant track and writes session_transcription.json."""
     from gravai.transcription.base import transcribe_meeting_tracks
 
-    transcribed = transcribe_meeting_tracks(session)
+    transcribed = transcribe_meeting_tracks(session, language=language)
     with open(os.path.join(tracks_dir, SESSION_TRANSCRIPTION_FILE), "w", encoding="utf-8") as f:
         json.dump(transcribed.model_dump(), f, default=str, ensure_ascii=False, indent=2)
     return transcribed
 
 
-def slice_and_transcribe(tracks_dir: str) -> tuple[str, TranscriptedSession]:
+def slice_and_transcribe(tracks_dir: str, language: str | None = None) -> tuple[str, TranscriptedSession]:
+    """language: spoken language for whisper ("pt", "en"); None uses WHISPER_LANGUAGE."""
     metadata_path, session = slice_tracks(tracks_dir)
-    return metadata_path, transcribe_tracks(tracks_dir, session)
+    return metadata_path, transcribe_tracks(tracks_dir, session, language)

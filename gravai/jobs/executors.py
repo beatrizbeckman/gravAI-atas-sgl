@@ -75,7 +75,7 @@ def run_record_and_generate(job: Job, progress: Progress) -> ExecutionOutcome:
         prepared = record_meeting_step(job, progress)
         tracks_dir, header = prepared.params["tracks_dir"], prepared.header
     progress("transcribing")
-    _transcribe(tracks_dir)
+    _transcribe(tracks_dir, job.params.get("language"))
     progress("normalizing")
     utterances = _normalize(tracks_dir)
     return _generate(job, utterances, progress, header)
@@ -154,9 +154,9 @@ def _record(job: Job, progress: Progress) -> str:
         raise MinutesError("recording_failed", f"{exc.__class__.__name__}: {exc}") from exc
 
 
-def _transcribe(tracks_dir: str) -> None:
-    """Slices the tracks and runs whisper on each one (same steps as POST /transcribe)."""
+def _transcribe(tracks_dir: str, language: str | None = None) -> None:
+    """Slices the tracks and runs whisper on each one (same steps as POST /transcribe), in the meeting's language."""
     try:
-        pipeline.slice_and_transcribe(tracks_dir)
+        pipeline.slice_and_transcribe(tracks_dir, language)
     except Exception as exc:
         raise MinutesError("transcription_failed", f"{exc.__class__.__name__}: {exc}") from exc

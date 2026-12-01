@@ -19,10 +19,12 @@ import unicodedata
 
 import requests
 
+from gravai.config import Settings
 from gravai.legacy.llm_analyser.utils import extract_json_from_response
 from gravai.minutes import llm
 from gravai.minutes.custom_template import MAX_SECTIONS, CustomSpec
 from gravai.minutes.generate import MinutesError
+from gravai.minutes.labels_en import english
 
 DRAFT_TYPES = ("paragraph", "bullets", "topics", "table")
 MAX_COLUMNS = 6
@@ -36,9 +38,11 @@ _OUTPUT_EXAMPLE = {
     "sections": [
         {
             "title": "texto",
+            "title_en": "texto",
             "type": "paragraph | bullets | topics | table",
             "instructions": "texto",
             "columns": ["texto"],
+            "columns_en": ["texto"],
         }
     ],
 }
@@ -54,9 +58,9 @@ Regras
    - bullets: lista de itens curtos (decisões, dúvidas, riscos, pendências);
    - topics: assuntos discutidos, cada um com um título e um resumo;
    - table: linhas com várias informações por item (por exemplo tarefa, responsável e prazo). Dê os nomes das colunas em "columns".
-3. "title": título curto da seção, em português, como vai aparecer na ata.
+3. "title": título curto da seção, em português, como vai aparecer na ata. "title_en": o mesmo título em inglês (a ata mostra os dois).
 4. "instructions": uma ou duas frases dizendo o que deve entrar na seção e, quando importar, o que não entra.
-5. "columns": só em seções do tipo table, de 2 a {MAX_COLUMNS} nomes de coluna; nas outras, lista vazia.
+5. "columns": só em seções do tipo table, de 2 a {MAX_COLUMNS} nomes de coluna; nas outras, lista vazia. "columns_en": os mesmos nomes em inglês, na mesma ordem.
 6. No máximo {MAX_SECTIONS} seções.
 7. "name": um nome curto para o modelo de ata.
 8. Responda somente com um objeto JSON válido, sem texto antes ou depois, sem markdown e sem comentários.
@@ -99,6 +103,12 @@ def _column_label(column) -> str:
     return str(column).strip()
 
 
+def _english_of(proposed, pt: str, field: str) -> dict:
+    """The English the model proposed, or the glossary's; nothing when neither has one."""
+    en = str(proposed or "").strip() or english(pt)
+    return {field: en} if en else {}
+
+
 def parse_draft(raw: str, name: str | None = None, tone: str | None = None) -> dict:
     """The model reply as a valid `custom` object. Raises ValueError when nothing usable came back."""
     data = json.loads(extract_json_from_response(raw))
@@ -115,6 +125,7 @@ def parse_draft(raw: str, name: str | None = None, tone: str | None = None) -> d
         section = {
             "key": _unique(_key(title), used),
             "title": title,
+            **_english_of(proposed.get("title_en"), title, "title_en"),
             "type": kind,
             "instructions": str(proposed.get("instructions") or "").strip()
             or f"O que foi dito na reunião sobre {title.lower()}.",
@@ -125,7 +136,15 @@ def parse_draft(raw: str, name: str | None = None, tone: str | None = None) -> d
                 section["type"] = "bullets"  # a one-column table is a list
             else:
                 column_keys: set[str] = set()
-                section["columns"] = [{"key": _unique(_key(label), column_keys), "label": label} for label in labels]
+                labels_en = [_column_label(c) for c in proposed.get("columns_en") or []]
+                section["columns"] = [
+                    {
+                        "key": _unique(_key(label), column_keys),
+                        "label": label,
+                        **_english_of(labels_en[i] if i < len(labels_en) else None, label, "label_en"),
+                    }
+                    for i, label in enumerate(labels)
+                ]
         sections.append(section)
     if not sections:
         raise ValueError("the model proposed no sections")
@@ -150,3 +169,55 @@ def draft_custom_template(description: str, name: str | None = None, tone: str |
         except ValueError as exc:  # also JSONDecodeError and pydantic's ValidationError
             last_problem = exc
     raise MinutesError("llm_invalid_response", f"could not turn the description into sections: {last_problem}")
+
+
+# ------------------------------------------------- English of titles typed by hand
+
+_TRANSLATE_EXAMPLE = {"translations": ["texto"]}
+
+
+def translate_labels(texts: list[str]) -> list[str]:
+    """
+    English for section titles and column names the person typed in the editor (the minutes show
+    "DECISÕES / DECISIONS"). The glossary answers the common ones; the LLM, in one call, the rest.
+    Raises MinutesError with the contract's codes.
+    """
+    texts = [t.strip() for t in texts]
+    out = [english(t) for t in texts]
+    missing = [i for i, t in enumerate(out) if not t]
+    if not missing:
+        return out
+    if Settings().LLM_PROVIDER == "fake":  # no LLM: the Portuguese stays alone in the minutes
+        for i in missing:
+            out[i] = texts[i]
+        return out
+    system = f"""Você traduz para o inglês títulos de seções e nomes de colunas de uma ata de reunião.
+
+Regras
+1. Uma tradução por item, na mesma ordem e na mesma quantidade.
+2. Traduções curtas, como título de documento em inglês (ex.: "Plano de ação" -> "Action plan", "Responsável" -> "Owner").
+3. Mantenha maiúsculas quando o original estiver todo em maiúsculas.
+4. Responda somente com um objeto JSON válido, sem texto antes ou depois.
+
+Formato de saída
+{json.dumps(_TRANSLATE_EXAMPLE, ensure_ascii=False)}
+
+Conteúdo de cada chave
+- translations: as traduções, na ordem dos itens recebidos."""
+    user = "Itens:\n" + json.dumps([texts[i] for i in missing], ensure_ascii=False)
+    problem: Exception | None = None
+    for _ in range(ATTEMPTS):
+        try:
+            raw = llm.generate(system, user, rate_limit_waits=DRAFT_RATE_LIMIT_WAITS)
+        except (requests.RequestException, RuntimeError) as exc:
+            raise MinutesError("llm_unreachable", str(exc)) from exc
+        try:
+            found = json.loads(extract_json_from_response(raw)).get("translations")
+            if not isinstance(found, list) or len(found) != len(missing):
+                raise ValueError(f"expected {len(missing)} translations, got {found!r}")
+            for i, en in zip(missing, found, strict=True):
+                out[i] = str(en).strip() or texts[i]
+            return out
+        except (ValueError, AttributeError) as exc:
+            problem = exc
+    raise MinutesError("llm_invalid_response", f"could not translate the titles: {problem}")

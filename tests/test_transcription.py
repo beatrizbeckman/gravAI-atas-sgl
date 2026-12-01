@@ -37,3 +37,16 @@ def test_whisper_gets_the_language_and_beam_search(tmp_path, monkeypatch):
     transcribe(str(wav), "whisper", 8080)
 
     assert sent["language"] == "pt" and sent["beam_size"] == "5"
+
+
+def test_the_meeting_language_overrides_the_default(tmp_path, monkeypatch):
+    """A meeting held in English (record-and-generate with language "en") is transcribed as English."""
+    wav = tmp_path / "track.wav"
+    wav.write_bytes(b"RIFF")
+    sent = {}
+    monkeypatch.setattr(requests, "post", lambda url, files, data, timeout: sent.update(data) or Answer())
+    monkeypatch.setenv("WHISPER_LANGUAGE", "pt")
+
+    transcribe(str(wav), "whisper", 8080, "en")
+
+    assert sent["language"] == "en"

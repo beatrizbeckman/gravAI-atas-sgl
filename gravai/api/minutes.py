@@ -5,19 +5,19 @@ work itself happens in the jobs worker (jobs/).
 """
 
 import os
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import AnyHttpUrl, BaseModel, Field, model_validator
 
 from gravai.api.security import require_api_key
 from gravai.jobs.runtime import JobsRuntime
-from gravai.minutes import llm
+from gravai.minutes import docx_base, llm, pdf
 from gravai.minutes.custom_template import CustomSpec
 from gravai.minutes.generate import MinutesError, missing_header_fields, prepare_utterances, resolve_template
 from gravai.minutes.meeting_time import fillable_fields
-from gravai.minutes.template_draft import draft_custom_template
+from gravai.minutes.template_draft import draft_custom_template, translate_labels
 from gravai.minutes.templates import available_templates, load_template
 from gravai.minutes.transcript_normalizer import SESSION_TRANSCRIPTION_FILE
 from gravai.recording import pipeline as recording_pipeline
@@ -26,6 +26,7 @@ from gravai.recording.utils import is_teams_meeting_url
 router = APIRouter(prefix="/minutes", tags=["minutes"], dependencies=[Depends(require_api_key)])
 
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PDF_MEDIA_TYPE = "application/pdf"
 
 
 # ---------------------------------------------------------------- schemas
@@ -102,6 +103,9 @@ class FromRecordingRequest(MinutesRequest):
 class RecordAndGenerateRequest(MinutesRequest):
     meeting_url: str = Field(min_length=1)
     max_recording_seconds: int | None = Field(default=None, ge=60)
+    # Spoken language of the meeting, sent to whisper ("pt" or "en"); default: WHISPER_LANGUAGE.
+    # The minutes are written in it; titles and labels show in Portuguese and English either way.
+    language: Literal["pt", "en"] | None = None
 
     def filled_by_server(self, template) -> set[str]:
         # Date and time come from the recording (minutes/meeting_time.py) when not sent.
@@ -169,6 +173,69 @@ def draft_template(body: TemplateDraftRequest) -> dict:
     return {"custom": custom, "llm_model": llm.model_name()}
 
 
+class TranslateRequest(BaseModel):
+    """Section titles and column names typed in the editor, to show them in English too (contract 3.7)."""
+
+    texts: list[str] = Field(min_length=1, max_length=60)
+
+    @model_validator(mode="after")
+    def check_texts(self):
+        if any(not t.strip() or len(t) > 200 for t in self.texts):
+            raise ValueError("each text must be 1 to 200 characters")
+        return self
+
+
+@router.post("/templates/translate")
+def translate_template_labels(body: TranslateRequest) -> dict:
+    try:
+        translations = translate_labels(body.texts)
+    except MinutesError as exc:
+        status = 503 if exc.code == "llm_unreachable" else 502
+        raise HTTPException(status_code=status, detail=f"{exc.code}: {exc.message}") from exc
+    return {"translations": translations}
+
+
+@router.post("/templates/docx", status_code=201)
+async def upload_base_docx(file: UploadFile = File(...)) -> dict:
+    """
+    "Word próprio" (contract 3.8): the client's own minutes .docx becomes the base of the minutes.
+    Keeps the file, finds its sections and returns a `custom` ready to be reviewed and sent in any POST.
+    """
+    data = await file.read(docx_base.MAX_BYTES + 1)
+    if len(data) > docx_base.MAX_BYTES:
+        raise HTTPException(status_code=413, detail=f"the file is larger than {docx_base.MAX_BYTES // 1048576} MB")
+    try:
+        base_id, analysis = docx_base.save_base(data)
+    except docx_base.BaseDocxError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    name = os.path.splitext(os.path.basename(file.filename or ""))[0].strip() or "Ata do meu Word"
+    sections = []
+    for b in analysis.sections:
+        s = {
+            "key": b.key,
+            "title": b.title,
+            "type": b.type,
+            "instructions": f"O que foi dito na reunião sobre {b.title.lower()}.",
+        }
+        if b.columns:
+            s["columns"] = b.columns
+        sections.append(s)
+    return {
+        "base_docx": base_id,
+        **analysis.summary(),
+        "custom": {"name": name, "base_docx": base_id, "sections": sections},
+    }
+
+
+@router.get("/templates/docx/{base_id}/preview")
+def preview_base_docx(base_id: str, sections: str | None = Query(None)) -> Response:
+    """The uploaded Word with «placeholders» where the minutes will go; `sections` (comma-separated keys) limits which."""
+    if not docx_base.base_exists(base_id):
+        raise HTTPException(status_code=404, detail="this Word file is not on the server; upload it again")
+    keys = [k for k in sections.split(",") if k] if sections is not None else None
+    return Response(docx_base.preview_bytes(base_id, keys), media_type=DOCX_MEDIA_TYPE)
+
+
 @router.post("/from-transcript", status_code=202)
 def from_transcript(body: FromTranscriptRequest, request: Request) -> dict:
     params = {**body.job_params(), "utterances": [u.model_dump() for u in body.utterances]}
@@ -210,6 +277,8 @@ def record_and_generate(body: RecordAndGenerateRequest, request: Request) -> dic
     params = {**body.job_params(), "meeting_url": body.meeting_url}
     if body.max_recording_seconds:
         params["max_recording_seconds"] = body.max_recording_seconds
+    if body.language:
+        params["language"] = body.language
     job = runtime.enqueue("record_and_generate", body.template, body.header, params, body.project_id)
     return job.public()
 
@@ -258,12 +327,17 @@ def get_result(job_id: str, request: Request) -> dict:
 
 
 @router.get("/jobs/{job_id}/download")
-def download(job_id: str, request: Request):
+def download(job_id: str, request: Request, format: Literal["docx", "pdf"] = Query("docx")):
     job = _finished_job(request, job_id)
     if not job.docx_path or not os.path.isfile(job.docx_path):
         raise HTTPException(status_code=404, detail="the .docx of this job no longer exists on disk")
-    return FileResponse(
-        job.docx_path,
-        media_type=DOCX_MEDIA_TYPE,
-        filename=job.result.filename if job.result else os.path.basename(job.docx_path),
-    )
+    filename = job.result.filename if job.result else os.path.basename(job.docx_path)
+    if format == "docx":
+        return FileResponse(job.docx_path, media_type=DOCX_MEDIA_TYPE, filename=filename)
+    try:
+        pdf_file = pdf.docx_to_pdf(job.docx_path)
+    except pdf.PdfUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except pdf.PdfFailed as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return FileResponse(pdf_file, media_type=PDF_MEDIA_TYPE, filename=os.path.splitext(filename)[0] + ".pdf")

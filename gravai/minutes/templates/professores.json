@@ -9,7 +9,6 @@
   "tone": "Formal, em registro acadêmico. Terceira pessoa, frases curtas e objetivas. Diferenciar claramente o que os professores orientaram do que os alunos relataram; atribuir cada feedback ao professor que o deu.",
   "header": [
     {"key": "projeto", "label": "Projeto", "source": "request", "required": true},
-    {"key": "numero", "label": "Ata nº", "source": "request", "format": "000"},
     {"key": "data", "label": "Data", "source": "request", "format": "DD/MM/AAAA", "required": true},
     {"key": "horario", "label": "Horário", "source": "request", "format": "HH:MM – HH:MM"}
   ],
