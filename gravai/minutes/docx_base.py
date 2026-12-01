@@ -13,14 +13,20 @@ Two ways to say where the content goes:
   or all bold) starts a section, and what is under it, up to the next heading,
   is its content. The content decides the section type: a table -> table
   (its first row gives the columns, its second row the look of every new row),
-  a list -> bullets, text -> paragraph.
+  a list -> bullets, text -> paragraph. A table whose first row is a single
+  title cell ("Pauta" over the content) is a section too: one content cell ->
+  bullets or paragraph, several columns -> table (second row = column titles).
+  Document-control tables ("Histórico de revisões") are kept as they are.
+- fallback: a Word in which nothing is recognised is still accepted; the minutes
+  go at the end of the document, before the signature lines.
 - markers, when the document has any: a paragraph that is only
   "{{Nome da seção}}" (or "{{Nome da seção | lista}}") is where that section
   goes; "{{Nome}}" in the first cell of a table row makes that row the model
   of a table section, with the row above as the column titles.
 
 In both, "Data:", "Horário:", "Projeto:", "Participantes:" and "Nº:" outside the
-sections get the meeting's values, and so do the placeholders {{data}},
+sections get the meeting's values (in a table, the label cell may also carry its
+English name or a hint: "Data Date (DD/MM/YYYY)", "Participantes / Attendees"), and so do the placeholders {{data}},
 {{horario}}, {{projeto}}, {{participantes}} and {{numero}} anywhere, headers
 and footers included. A heading called "Participantes" (or "Presentes") is
 filled with the participants instead of becoming a section for the LLM.
@@ -38,6 +44,7 @@ import zipfile
 from dataclasses import dataclass, field
 
 from docx import Document
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
@@ -61,13 +68,22 @@ _LABELS = {
 _LABEL_ALT = "|".join(f"(?P<{k}>{v})" for k, v in _LABELS.items())
 # "Data: 12/11" anywhere in a paragraph (several per paragraph are fine).
 LABEL_IN_TEXT = re.compile(rf"(?<!\w)(?:{_LABEL_ALT})\s*:", re.IGNORECASE)
-# A table cell holding only a label ("Data" or "Data:"): its value is the next cell.
-LABEL_CELL = re.compile(rf"^\s*(?:{_LABEL_ALT})\s*:?\s*$", re.IGNORECASE)
+# A table cell holding only a label ("Data" or "Data:"): its value is the next cell. Bilingual forms
+# may add the English name and a hint: "Data Date (DD/MM/YYYY)", "Participantes / Attendees".
+_LABEL_EN = r"date|time|hour|project|attendees|participants|present|number|no\.?"
+LABEL_CELL = re.compile(
+    rf"^\s*(?:{_LABEL_ALT})\s*[:/]?\s*(?:(?:{_LABEL_EN})\b)?\s*(?:\([^)]{{0,40}}\))?\s*:?\s*$", re.IGNORECASE
+)
 PLACEHOLDER = re.compile(r"\{\{\s*(data|hor[áa]rio|projeto|participantes|n[úu]mero)\s*\}\}", re.IGNORECASE)
 MARKER = re.compile(r"^\s*\{\{\s*([^{}|]+?)\s*(?:\|\s*(lista|tabela|texto|par[áa]grafo)\s*)?\}\}\s*$", re.IGNORECASE)
 PARTICIPANTS_TITLE = re.compile(r"^\s*(participantes|presentes|membros presentes)\s*:?\s*$", re.IGNORECASE)
 _BULLET_PREFIX = re.compile(r"^(\s*(?:[•\-–*▪◦]|\d+[.)])\s+)")
 _SIGNATURE = re.compile(r"_{4,}|^\s*assinatura", re.IGNORECASE)
+# Tables about the document itself, not the meeting: kept as they are, never filled.
+FIXED_TITLE = re.compile(
+    r"hist[óo]rico\s+de\s+revis|revision\s+history|controle\s+de\s+vers|version\s+control", re.IGNORECASE
+)
+FALLBACK_KEY = "conteudo_da_ata"
 
 
 class BaseDocxError(ValueError):
@@ -80,11 +96,12 @@ class Block:
 
     key: str
     title: str
-    type: str  # paragraph | bullets | table | participants
-    model: object  # the w:p or w:tbl kept as the look of the new content
+    type: str  # paragraph | bullets | table | participants | fixed (kept as it is)
+    model: object  # the w:p or w:tbl kept as the look of the new content (None: appended at the end)
     removable: list = field(default_factory=list)  # old content taken out when filling
     columns: list[dict] | None = None
     model_row: object = None  # marker tables: the w:tr that holds the marker
+    header_rows: int = 1  # table sections: rows kept at the top (title row, column titles)
 
     def summary(self) -> dict:
         out = {"key": self.key, "title": self.title, "type": self.type}
@@ -101,7 +118,7 @@ class Analysis:
 
     @property
     def sections(self) -> list[Block]:
-        return [b for b in self.blocks if b.type != "participants"]
+        return [b for b in self.blocks if b.type not in ("participants", "fixed")]
 
     def summary(self) -> dict:
         return {
@@ -136,12 +153,7 @@ def save_base(data: bytes) -> tuple[str, Analysis]:
     if len(data) > MAX_BYTES:
         raise BaseDocxError(f"the file is larger than {MAX_BYTES // (1024 * 1024)} MB")
     doc = open_docx(data)
-    analysis = analyze(doc)
-    if not analysis.sections:
-        raise BaseDocxError(
-            "no section was found in this Word file. Mark where each section goes by writing "
-            "{{Nome da seção}} on its own line (or in the first cell of a table row) and upload it again"
-        )
+    analysis = analyze(doc)  # always has a section: the fallback one when nothing else is recognised
     base_id = uuid.uuid4().hex
     os.makedirs(bases_dir(), exist_ok=True)
     with open(base_path(base_id), "wb") as f:
@@ -172,6 +184,10 @@ def analyze(doc) -> Analysis:
         blocks, mode = markers, "markers"
     else:
         blocks, mode = _automatic_blocks(doc, items), "automatic"
+    if not any(b.type not in ("participants", "fixed") for b in blocks):
+        # Nothing recognised: the minutes go at the end of the document, the rest stays as it is.
+        blocks.append(Block(key=FALLBACK_KEY, title="Conteúdo da ata", type="paragraph", model=None))
+        mode = "fallback"
     _unique_keys(blocks)
     fields = _fields_found(doc, _content_tables(blocks))
     if any(b.type == "participants" for b in blocks) and "participantes" not in fields:
@@ -260,10 +276,13 @@ def _marker_blocks(doc, items) -> list[Block]:
 
 
 def _automatic_blocks(doc, items) -> list[Block]:
+    titled = {i: _table_title(it) for i, it in enumerate(items) if isinstance(it, Table)}
+    titled = {i: t for i, t in titled.items() if t}
     heads = [i for i, it in enumerate(items) if isinstance(it, Paragraph) and _is_heading(it)]
-    blocks = []
+    found: list[tuple[int, Block]] = [(i, _titled_table_block(items[i], t)) for i, t in titled.items()]
     for n, h in enumerate(heads):
         end = heads[n + 1] if n + 1 < len(heads) else len(items)
+        end = min([end] + [i for i in titled if i > h])  # a titled table is a section of its own
         body = []
         for it in items[h + 1 : end]:
             if isinstance(it, Paragraph) and _SIGNATURE.search(it.text):
@@ -285,13 +304,16 @@ def _automatic_blocks(doc, items) -> list[Block]:
         if PARTICIPANTS_TITLE.match(items[h].text):
             model = tables[0]._tbl if tables else (texts[0]._p if texts else None)
             if model is not None:
-                blocks.append(
-                    Block(
-                        key="participantes",
-                        title=title,
-                        type="participants",
-                        model=model,
-                        removable=[t._p for t in texts if t._p is not model],
+                found.append(
+                    (
+                        h,
+                        Block(
+                            key="participantes",
+                            title=title,
+                            type="participants",
+                            model=model,
+                            removable=[t._p for t in texts if t._p is not model],
+                        ),
                     )
                 )
             continue
@@ -299,38 +321,47 @@ def _automatic_blocks(doc, items) -> list[Block]:
         if tables:
             model = tables[0]
             labels = [c.text.strip() for c in _unique_cells(model._tbl.tr_lst[0], model)]
-            blocks.append(
-                Block(
-                    key=_key(title),
-                    title=title,
-                    type="table",
-                    model=model._tbl,
-                    removable=[t._p for t in texts] + [t._tbl for t in tables[1:]],
-                    columns=_columns(labels),
+            found.append(
+                (
+                    h,
+                    Block(
+                        key=_key(title),
+                        title=title,
+                        type="table",
+                        model=model._tbl,
+                        removable=[t._p for t in texts] + [t._tbl for t in tables[1:]],
+                        columns=_columns(labels),
+                    ),
                 )
             )
         elif texts:
             lists = [p for p in texts if _is_list(p)]
             if len(lists) * 2 >= len(texts):
                 model = lists[0]
-                blocks.append(
-                    Block(
-                        key=_key(title),
-                        title=title,
-                        type="bullets",
-                        model=model._p,
-                        removable=[p._p for p in texts if p is not model],
+                found.append(
+                    (
+                        h,
+                        Block(
+                            key=_key(title),
+                            title=title,
+                            type="bullets",
+                            model=model._p,
+                            removable=[p._p for p in texts if p is not model],
+                        ),
                     )
                 )
             else:
                 model = texts[0]
-                blocks.append(
-                    Block(
-                        key=_key(title),
-                        title=title,
-                        type="paragraph",
-                        model=model._p,
-                        removable=[p._p for p in texts if p is not model],
+                found.append(
+                    (
+                        h,
+                        Block(
+                            key=_key(title),
+                            title=title,
+                            type="paragraph",
+                            model=model._p,
+                            removable=[p._p for p in texts if p is not model],
+                        ),
                     )
                 )
         else:
@@ -338,8 +369,68 @@ def _automatic_blocks(doc, items) -> list[Block]:
             # heading (the document title) nor for a heading followed by the header fields.
             blanks = [it for it in content if isinstance(it, Paragraph)]
             if blanks and not has_fields and n > 0:
-                blocks.append(Block(key=_key(title), title=title, type="paragraph", model=blanks[0]._p))
-    return blocks
+                found.append((h, Block(key=_key(title), title=title, type="paragraph", model=blanks[0]._p)))
+    return [b for _, b in sorted(found, key=lambda x: x[0])]
+
+
+def _table_title(table) -> str | None:
+    """
+    The title of a table that is a section on its own: its first row is one cell with a short title
+    ("Pauta", "Decisões / Decisions") and the content is below. A box of header fields ("Projeto | X",
+    "Data | Y") with a title row is not a section.
+    """
+    trs = table._tbl.tr_lst
+    if len(trs) < 2:
+        return None
+    first = _unique_cells(trs[0], table)
+    if len(first) != 1:
+        return None
+    title = re.sub(r"\s+", " ", _clean_title(first[0].text))
+    if not title or len(title) > 80 or len(title.split()) > 10 or "{{" in title:
+        return None
+    if _field_rows(table) >= 2:
+        return None
+    return title
+
+
+def _field_rows(table) -> int:
+    """How many rows (below the first) pair a label cell with its value: "Data | 12/05"."""
+    n = 0
+    for tr in table._tbl.tr_lst[1:]:
+        cells = _unique_cells(tr, table)
+        if any(LABEL_CELL.match(c.text) and not LABEL_CELL.match(cells[j + 1].text) for j, c in enumerate(cells[:-1])):
+            n += 1
+    return n
+
+
+def _titled_table_block(table, title: str) -> Block:
+    tbl = table._tbl
+    if FIXED_TITLE.search(title):
+        return Block(key=_key(title), title=title, type="fixed", model=tbl)
+    rows = tbl.tr_lst[1:]
+    cells = _unique_cells(rows[0], table)
+    if all(len(_unique_cells(tr, table)) == 1 for tr in rows):
+        # One content cell: its paragraphs are the content (a list -> bullets). Extra single-cell rows go.
+        pars = cells[0].paragraphs
+        texts = [p for p in pars if p.text.strip()]
+        lists = [p for p in texts if _is_list(p)]
+        if texts and len(lists) * 2 >= len(texts):
+            kind, model = "bullets", lists[0]
+        else:
+            kind, model = "paragraph", (texts[0] if texts else pars[0])
+        removable = [p._p for p in texts if p is not model] + list(rows[1:])
+        return Block(key=_key(title), title=title, type=kind, model=model._p, removable=removable)
+    # Several columns: the second row holds the column titles; the next row (if any) is the look of a new row.
+    labels = [c.text.strip() for c in cells]
+    return Block(
+        key=_key(title),
+        title=title,
+        type="table",
+        model=tbl,
+        model_row=rows[1] if len(rows) > 1 else None,
+        header_rows=2,
+        columns=_columns(labels),
+    )
 
 
 def _is_heading(par) -> bool:
@@ -415,6 +506,8 @@ def fill_base(base_file: str, output_path: str, template, header: dict, particip
     values = _field_values(header, participants)
     _fill_fields(doc, values, _content_tables(analysis.blocks))
     for block in analysis.blocks:
+        if block.type == "fixed":
+            continue
         if block.type == "participants":
             _fill_participants(doc, block, participants)
         elif block.key in wanted:
@@ -431,6 +524,8 @@ def preview_bytes(base_id: str, keys: list[str] | None = None) -> bytes:
     values.update(data="«data»", horario="«horário»", projeto="«projeto»", numero="«nº»")
     _fill_fields(doc, values, _content_tables(analysis.blocks))
     for block in analysis.blocks:
+        if block.type == "fixed":
+            continue
         if block.type == "participants":
             _fill_participants(doc, block, ["«participante 1»", "«participante 2»"])
             continue
@@ -514,6 +609,8 @@ def _fill_fields(doc, values: dict, skip: set) -> None:
 def _fill_block(doc, block: Block, section, value) -> None:
     for el in block.removable:
         _remove(el)
+    if block.model is None:
+        block.model = _new_paragraph_at_end(doc)
     if block.type == "table":
         _fill_table(doc, block, section, value or [])
         return
@@ -522,6 +619,23 @@ def _fill_block(doc, block: Block, section, value) -> None:
     else:
         texts = [t.strip() for t in str(value or "").split("\n") if t.strip()]
     _fill_paragraphs(block.model, texts or [EMPTY_NOTE], numbered_prefix=block.type == "bullets")
+
+
+def _new_paragraph_at_end(doc):
+    """The place of the fallback section: a new paragraph before the signature lines (or at the end)."""
+    body = doc.element.body
+    p = OxmlElement("w:p")
+    signature = next(
+        (el for el in body.iterchildren(qn("w:p")) if _SIGNATURE.search(Paragraph(el, doc._body).text)), None
+    )
+    sect = body.find(qn("w:sectPr"))
+    if signature is not None:
+        signature.addprevious(p)
+    elif sect is not None:
+        sect.addprevious(p)
+    else:
+        body.append(p)
+    return p
 
 
 def _fill_paragraphs(model, texts: list[str], numbered_prefix: bool) -> None:
@@ -549,9 +663,12 @@ def _fill_table(doc, block: Block, section, rows: list) -> None:
         anchor = trs[start - 1] if start > 0 else None
         old = trs[start:]
     else:
-        proto, header_proto = (copy.deepcopy(trs[1]), False) if len(trs) > 1 else (copy.deepcopy(trs[0]), True)
-        anchor = trs[0]
-        old = trs[1:]
+        keep = min(block.header_rows, len(trs))  # title row and/or column titles stay
+        proto, header_proto = (
+            (copy.deepcopy(trs[keep]), False) if len(trs) > keep else (copy.deepcopy(trs[keep - 1]), True)
+        )
+        anchor = trs[keep - 1]
+        old = trs[keep:]
     for tr in old:
         tbl.remove(tr)
     keys = [c.key for c in section.columns or []]

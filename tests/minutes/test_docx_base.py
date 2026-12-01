@@ -213,15 +213,138 @@ def test_markers_say_where_each_section_goes(tmp_path):
     assert len(doc.tables[0].rows) == 2
 
 
-def test_a_file_without_sections_or_not_a_docx_is_refused():
+def test_a_file_with_nothing_recognised_is_accepted_and_the_minutes_go_at_the_end(tmp_path):
     doc = Document()
     doc.add_paragraph("só um texto qualquer, sem títulos.")
+    doc.add_paragraph("______________________ Coordenação")
     out = io.BytesIO()
     doc.save(out)
-    with pytest.raises(docx_base.BaseDocxError, match="no section"):
-        docx_base.save_base(out.getvalue())
+    base_id, analysis = docx_base.save_base(out.getvalue())
+    assert analysis.mode == "fallback"
+    assert [b.summary() for b in analysis.sections] == [
+        {"key": "conteudo_da_ata", "title": "Conteúdo da ata", "type": "paragraph"}
+    ]
+
+    template = template_for(base_id, analysis)
+    filled = tmp_path / "ata.docx"
+    minutes = {"conteudo_da_ata": "Resumo da reunião.\nDecidiram seguir."}
+    docx_base.fill_base(docx_base.base_path(base_id), str(filled), template, {}, [], minutes)
+    texts = [p.text for p in Document(str(filled)).paragraphs]
+    # The document stays; the minutes come before the signature line.
+    assert texts == [
+        "só um texto qualquer, sem títulos.",
+        "Resumo da reunião.",
+        "Decidiram seguir.",
+        "______________________ Coordenação",
+    ]
+
+
+def test_not_a_docx_is_refused():
     with pytest.raises(docx_base.BaseDocxError, match=r"not a .docx"):
         docx_base.save_base(b"%PDF-1.4 not a word file")
+
+
+def form_in_tables() -> bytes:
+    """A partner form where everything is a table: bilingual header fields, revision history, one table per section."""
+    doc = Document()
+
+    def titled(title, rows, cols=1):
+        t = doc.add_table(rows=1 + rows, cols=cols)
+        title_cell = t.rows[0].cells[0]
+        if cols > 1:
+            title_cell = title_cell.merge(t.rows[0].cells[cols - 1])
+        title_cell.paragraphs[0].add_run(title).bold = True
+        doc.add_paragraph()
+        return t
+
+    info = titled("Informação Geral General Info", 4, cols=2)
+    for row, (label, value) in zip(
+        info.rows[1:],
+        [
+            ("Projeto Project", "[NOME PROJETO]"),
+            ("Data Date (DD/MM/YYYY)", "12/05/2026 (005ª reunião)"),
+            ("Hora Time (UTC/GMT -3)", "11:00-12:00"),
+            ("Participantes / Attendees", "Ana (UFCG), Eva (UFCG)"),
+        ],
+        strict=True,
+    ):
+        row.cells[0].paragraphs[0].add_run(label).bold = True
+        row.cells[1].text = value
+    hist = titled("Histórico de Revisões Revision History", 2, cols=3)
+    for cell, text in zip(
+        hist.rows[1].cells, ["Data Date (DD/MM/YYYY)", "Autor Author", "Mudanças Changes"], strict=True
+    ):
+        cell.text = text
+    for cell, text in zip(hist.rows[2].cells, ["12/05/2026", "[AUTOR]", "Versão Inicial"], strict=True):
+        cell.text = text
+    pauta = titled("Pauta Key Points", 1)
+    cell = pauta.rows[1].cells[0]
+    cell.paragraphs[0].text = "Avanços no frontend"
+    cell.paragraphs[0].style = "List Number"
+    cell.add_paragraph("Avanços no backend", style="List Number")
+    decisoes = titled("Decisões Decisions", 1)
+    decisoes.rows[1].cells[0].paragraphs[0].text = "N/A"
+    decisoes.rows[1].cells[0].paragraphs[0].style = "List Number"
+    acoes = titled("Pontos de Ação Action Points", 2, cols=3)
+    for cell, text in zip(acoes.rows[1].cells, ["Ação", "Responsável", "Prazo"], strict=True):
+        cell.text = text
+    for cell, text in zip(acoes.rows[2].cells, ["ação velha", "Fulano", "01/01"], strict=True):
+        cell.text = text
+    out = io.BytesIO()
+    doc.save(out)
+    return out.getvalue()
+
+
+def test_a_form_made_of_tables_has_its_sections_and_bilingual_fields_found(tmp_path):
+    base_id, analysis = docx_base.save_base(form_in_tables())
+    assert analysis.mode == "automatic"
+    assert [b.summary() for b in analysis.sections] == [
+        {"key": "pauta_key_points", "title": "Pauta Key Points", "type": "bullets"},
+        {"key": "decisoes_decisions", "title": "Decisões Decisions", "type": "bullets"},
+        {
+            "key": "pontos_de_acao_action_points",
+            "title": "Pontos de Ação Action Points",
+            "type": "table",
+            "columns": [
+                {"key": "acao", "label": "Ação"},
+                {"key": "responsavel", "label": "Responsável"},
+                {"key": "prazo", "label": "Prazo"},
+            ],
+        },
+    ]
+    assert set(analysis.fields) == {"projeto", "data", "horario", "participantes"}
+
+    template = template_for(base_id, analysis)
+    filled = tmp_path / "ata.docx"
+    minutes = {
+        "pauta_key_points": ["Revisão do protótipo", "Testes"],
+        "decisoes_decisions": ["Publicar na sexta"],
+        "pontos_de_acao_action_points": [{"acao": "Escrever testes", "responsavel": "Ana", "prazo": "30/11"}],
+    }
+    header = {"projeto": "Controle Remoto", "data": "28/11/2026", "horario": "10:00 – 11:00"}
+    docx_base.fill_base(
+        docx_base.base_path(base_id), str(filled), template, header, ["Ana (UFCG)", "Bia (Dell)"], minutes
+    )
+
+    doc = Document(str(filled))
+    info, hist, pauta, decisoes, acoes = doc.tables
+    assert [r.cells[1].text for r in info.rows[1:]] == [
+        "Controle Remoto",
+        "28/11/2026",
+        "10:00 – 11:00",
+        "Ana (UFCG), Bia (Dell)",
+    ]
+    # The revision history is about the document, not the meeting: it stays as it was.
+    assert [c.text for c in hist.rows[1].cells] == ["Data Date (DD/MM/YYYY)", "Autor Author", "Mudanças Changes"]
+    assert hist.rows[2].cells[0].text == "12/05/2026"
+    # Title rows stay; the content cell gets the items with the list style; the old content goes.
+    assert pauta.rows[0].cells[0].text == "Pauta Key Points"
+    assert [p.text for p in pauta.rows[1].cells[0].paragraphs] == ["Revisão do protótipo", "Testes"]
+    assert pauta.rows[1].cells[0].paragraphs[1].style.name == "List Number"
+    assert [p.text for p in decisoes.rows[1].cells[0].paragraphs] == ["Publicar na sexta"]
+    assert [c.text for c in acoes.rows[1].cells] == ["Ação", "Responsável", "Prazo"]
+    assert [c.text for c in acoes.rows[2].cells] == ["Escrever testes", "Ana", "30/11"]
+    assert len(acoes.rows) == 3
 
 
 def test_custom_spec_checks_the_base_file_and_its_sections():
