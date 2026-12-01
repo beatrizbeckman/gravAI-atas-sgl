@@ -1,12 +1,15 @@
 import json
 import os
+import time
 
 import pytest
 
 from gravai.jobs import executors
 from gravai.jobs.store import JobStore
 from gravai.jobs.worker import JobWorker
+from gravai.minutes.generate import MinutesError
 from gravai.recording import pipeline
+from gravai.recording.utils import JoinFailed, NotAdmitted
 
 
 def seg(start, end, text):
@@ -136,7 +139,7 @@ def test_record_and_generate_runs_record_transcribe_normalize_generate(env, stor
     calls = []
 
     class FakeRecorder:
-        def record_meeting_with_ws_audio_server(self, url, max_seconds=None, stop_event=None):
+        def record_meeting_with_ws_audio_server(self, url, max_seconds=None, stop_event=None, admitted_event=None):
             calls.append(("record", url, max_seconds))
             _write_recording(folder, {"Ana": [seg(0.0, 2.0, "Fala da Ana.")]})
             return str(folder)
@@ -164,7 +167,7 @@ def test_record_and_generate_fills_date_and_time_from_the_recording(env, store, 
     folder = env / "timed_tracks"
 
     class FakeRecorder:
-        def record_meeting_with_ws_audio_server(self, url, max_seconds=None, stop_event=None):
+        def record_meeting_with_ws_audio_server(self, url, max_seconds=None, stop_event=None, admitted_event=None):
             _write_recording(folder, {"Ana": [seg(0.0, 2.0, "Fala da Ana.")]})
             # 2026-10-24 13:05 to 14:10 UTC, as the recorder writes it.
             meta = {"page_start_ms": 1792847100000, "page_end_ms": 1792851000000}
@@ -186,7 +189,7 @@ def test_record_and_generate_fills_date_and_time_from_the_recording(env, store, 
 
 def test_record_and_generate_failures_are_recording_failed(env, store, worker, monkeypatch):
     class BrokenRecorder:
-        def record_meeting_with_ws_audio_server(self, url, max_seconds=None, stop_event=None):
+        def record_meeting_with_ws_audio_server(self, url, max_seconds=None, stop_event=None, admitted_event=None):
             raise RuntimeError("Rejected from joining the meeting")
 
     monkeypatch.setattr("gravai.recording.teams.TeamsMeetingRecorder", BrokenRecorder)
@@ -217,7 +220,7 @@ def test_recording_runs_in_the_preparing_lane_and_waits_for_processing(env, stor
     folder = env / "lane_tracks"
 
     class FakeRecorder:
-        def record_meeting_with_ws_audio_server(self, url, max_seconds=None, stop_event=None):
+        def record_meeting_with_ws_audio_server(self, url, max_seconds=None, stop_event=None, admitted_event=None):
             _write_recording(folder, {"Ana": [seg(0.0, 2.0, "Fala da Ana.")]})
             return str(folder)
 
@@ -254,3 +257,79 @@ def test_jobs_split_the_transcript_by_llm_max_chars(env, store, worker, meeting,
     assert done.status == "done", done.error
     assert done.result.parts == 1 and done.result.llm_calls == 1
     assert (env / "llm_usage.csv").exists()  # one row per minutes, under SAVE_DIR
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (NotAdmitted("rejected", "denied"), "not_admitted"),
+        (NotAdmitted("lobby_timeout", "nobody let the bot in within 600s"), "not_admitted"),
+        (NotAdmitted("cancelled", "cancelled in the lobby"), "join_cancelled"),
+        (JoinFailed("Microsoft Teams did not show the pre-join screen"), "join_failed"),
+    ],
+)
+def test_each_way_of_not_getting_in_has_its_own_code(env, store, worker, monkeypatch, error, code):
+    class Recorder:
+        def record_meeting_with_ws_audio_server(self, url, max_seconds=None, stop_event=None, admitted_event=None):
+            raise error
+
+    monkeypatch.setattr("gravai.recording.teams.TeamsMeetingRecorder", Recorder)
+    job = store.create(
+        "record_and_generate", "dell", {"projeto": "X"}, {"meeting_url": "https://teams.live.com/meet/1"}
+    )
+    failed = worker.run(job.id)
+    assert failed.status == "failed" and failed.error.code == code
+    assert "tracks_dir" not in failed.params  # nothing recorded: "join again" records from scratch
+
+
+def test_stage_is_joining_until_the_bot_is_let_in(env, store, worker, monkeypatch):
+    folder = env / "admit_tracks"
+    stages = []
+
+    class Recorder:
+        def record_meeting_with_ws_audio_server(self, url, max_seconds=None, stop_event=None, admitted_event=None):
+            stages.append(store.get(job.id).stage)  # in the lobby
+            admitted_event.set()
+            deadline = time.time() + 5
+            while store.get(job.id).stage != "recording" and time.time() < deadline:
+                time.sleep(0.05)
+            stages.append(store.get(job.id).stage)  # inside the meeting
+            _write_recording(folder, {"Ana": [seg(0.0, 2.0, "Fala da Ana.")]})
+            return str(folder)
+
+    monkeypatch.setattr("gravai.recording.teams.TeamsMeetingRecorder", Recorder)
+    monkeypatch.setattr(executors, "_transcribe", lambda tracks_dir, language=None: None)
+    job = store.create(
+        "record_and_generate", "dell", {"projeto": "X"}, {"meeting_url": "https://teams.live.com/meet/1"}
+    )
+    assert worker.run(job.id).status == "done"
+    assert stages == ["joining", "recording"]
+
+
+def test_no_audio_when_nothing_was_captured_or_nobody_spoke(env, monkeypatch):
+    empty = env / "empty_tracks"
+    empty.mkdir()
+    with pytest.raises(MinutesError) as info:
+        executors._transcribe(str(empty))
+    assert info.value.code == "no_audio"
+
+    (empty / "track_mainAudio-1.wav").write_bytes(b"")
+    session = type("S", (), {"tracks": {}})()
+    monkeypatch.setattr(pipeline, "slice_tracks", lambda tracks_dir: ("meta.json", session))
+    with pytest.raises(MinutesError) as info:
+        executors._transcribe(str(empty))
+    assert info.value.code == "no_audio" and "nobody spoke" in info.value.message
+
+
+def test_generate_again_reuses_the_transcription(env, store, worker, monkeypatch):
+    folder = env / "retry_tracks"
+    _write_recording(folder, {"Ana": [seg(0.0, 2.0, "Fala da Ana.")]})
+    calls = []
+    monkeypatch.setattr(executors, "_transcribe", lambda tracks_dir, language=None: calls.append(tracks_dir))
+    params = {"meeting_url": "https://teams.live.com/meet/1", "tracks_dir": str(folder)}
+    job = store.create("record_and_generate", "dell", {"projeto": "X", "data": "01/10/2026"}, params)
+    store.update(job.id, status="running", stage="waiting")
+    assert worker.run(job.id).status == "done" and calls == [str(folder)]  # first time: whisper runs
+
+    store.update(job.id, status="running", stage="waiting", params={**params, "retry": True})
+    assert worker.run(job.id).status == "done" and calls == [str(folder)]  # again: whisper is skipped

@@ -30,8 +30,9 @@ from gravai.minutes.generate import (
 )
 from gravai.minutes.meeting_time import fill_meeting_time, recording_span
 from gravai.minutes.transcript_normalizer import normalize_session
-from gravai.minutes.usage_log import log_generation
+from gravai.minutes.usage_log import cost, log_generation
 from gravai.recording import pipeline
+from gravai.recording.utils import JoinFailed, NotAdmitted
 
 Progress = Callable[[str], None]
 
@@ -75,7 +76,10 @@ def run_record_and_generate(job: Job, progress: Progress) -> ExecutionOutcome:
         prepared = record_meeting_step(job, progress)
         tracks_dir, header = prepared.params["tracks_dir"], prepared.header
     progress("transcribing")
-    _transcribe(tracks_dir, job.params.get("language"))
+    # "Generate again" after an LLM failure reuses the transcription whisper already wrote.
+    reuse = job.params.get("retry") and os.path.isfile(os.path.join(tracks_dir, pipeline.SESSION_TRANSCRIPTION_FILE))
+    if not reuse:
+        _transcribe(tracks_dir, job.params.get("language"))
     progress("normalizing")
     utterances = _normalize(tracks_dir)
     return _generate(job, utterances, progress, header)
@@ -105,6 +109,7 @@ def _generate(job: Job, utterances: list, progress: Progress, header: dict | Non
         utterances,
         output_path,
         participants=job.params.get("participants"),
+        institutions=job.params.get("institutions"),
         custom=job.params.get("custom"),
         max_chars=Settings().LLM_MAX_CHARS,
         progress=progress,
@@ -114,6 +119,10 @@ def _generate(job: Job, utterances: list, progress: Progress, header: dict | Non
     usage = result.usage.summary()
     usage.pop("calls")
     usage["meeting_minutes"] = result.meeting_minutes
+    usd, usd_per_hour = cost(result)
+    if usd is not None:
+        usage["cost_usd"] = usd
+        usage["cost_per_meeting_hour_usd"] = usd_per_hour
     return ExecutionOutcome(
         result={
             "download_url": download_url(job.id),
@@ -143,20 +152,51 @@ def _normalize(tracks_dir: str) -> list:
 
 
 def _record(job: Job, progress: Progress) -> str:
-    progress("recording")
+    """
+    "joining" while the bot opens the meeting and waits in the lobby, "recording" once it
+    is inside. Each way of not getting in has its own error code, so the client can tell
+    the user what happened and offer to send the bot again.
+    """
+    progress("joining")
     try:
         return pipeline.record_meeting(
-            job.params["meeting_url"], max_seconds=job.params.get("max_recording_seconds"), key=job.id
+            job.params["meeting_url"],
+            max_seconds=job.params.get("max_recording_seconds"),
+            key=job.id,
+            on_admitted=lambda: progress("recording"),
         )
     except pipeline.RecordingBusy as exc:
         raise MinutesError("recording_failed", f"no recorder available: {exc}") from exc
+    except NotAdmitted as exc:
+        code = "join_cancelled" if exc.reason == "cancelled" else "not_admitted"
+        raise MinutesError(code, f"{exc.reason}: {exc}") from exc
+    except JoinFailed as exc:
+        raise MinutesError("join_failed", str(exc)) from exc
     except Exception as exc:
         raise MinutesError("recording_failed", f"{exc.__class__.__name__}: {exc}") from exc
 
 
+def _has_main_audio(tracks_dir: str) -> bool:
+    return os.path.isdir(tracks_dir) and any(
+        f.startswith("track_mainAudio") and f.endswith(".wav") for f in os.listdir(tracks_dir)
+    )
+
+
 def _transcribe(tracks_dir: str, language: str | None = None) -> None:
-    """Slices the tracks and runs whisper on each one (same steps as POST /transcribe), in the meeting's language."""
+    """
+    Slices the tracks and runs whisper on each one (same steps as POST /transcribe), in the
+    meeting's language. "no_audio" when the bot was inside but captured no audio or nobody
+    spoke (Teams never lit anyone's speaking indicator).
+    """
+    if not _has_main_audio(tracks_dir):
+        raise MinutesError("no_audio", f"no meeting audio was captured in {tracks_dir}")
     try:
-        pipeline.slice_and_transcribe(tracks_dir, language)
+        _, session = pipeline.slice_tracks(tracks_dir)
+    except Exception as exc:
+        raise MinutesError("transcription_failed", f"{exc.__class__.__name__}: {exc}") from exc
+    if not session.tracks:
+        raise MinutesError("no_audio", "nobody spoke while the bot was in the meeting")
+    try:
+        pipeline.transcribe_tracks(tracks_dir, session, language)
     except Exception as exc:
         raise MinutesError("transcription_failed", f"{exc.__class__.__name__}: {exc}") from exc

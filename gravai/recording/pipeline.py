@@ -12,6 +12,7 @@ import multiprocessing as mp
 import os
 import threading
 import uuid
+from collections.abc import Callable
 
 from gravai.config import Settings
 from gravai.models import Session, TranscriptedSession
@@ -39,17 +40,27 @@ def active_recordings() -> int:
         return len(_active)
 
 
-def record_meeting(meeting_url: str, max_seconds: int | None = None, key: str | None = None) -> str:
+def record_meeting(
+    meeting_url: str,
+    max_seconds: int | None = None,
+    key: str | None = None,
+    on_admitted: Callable[[], None] | None = None,
+) -> str:
     """
     Joins the meeting with the bot and records it until it ends or request_stop(key) is
-    called. Returns the tracks folder. Raises RecordingBusy when all slots are taken.
+    called. Returns the tracks folder. Raises RecordingBusy when all slots are taken,
+    JoinFailed when the meeting could not be opened and NotAdmitted when the bot was not
+    let in (request_stop while it waits in the lobby cancels the join). on_admitted is
+    called once, from another thread, when the bot gets inside the meeting.
     """
     # Imported here: Playwright and the WS server are heavy and only needed for this step.
     from gravai.recording.teams import TeamsMeetingRecorder
 
     key = key or uuid.uuid4().hex
     # The recorder runs in a spawned process, so the event must come from the same start method.
-    stop_event = mp.get_context("spawn").Event()
+    context = mp.get_context("spawn")
+    stop_event = context.Event()
+    admitted_event = context.Event()
     with _ACTIVE_LOCK:
         limit = max_recordings()
         if len(_active) >= limit:
@@ -57,11 +68,22 @@ def record_meeting(meeting_url: str, max_seconds: int | None = None, key: str | 
         if key in _active:
             raise RecordingBusy(f"Recording '{key}' is already running.")
         _active[key] = stop_event
+    done = threading.Event()
+    if on_admitted is not None:
+
+        def watch_admission() -> None:
+            while not done.is_set():
+                if admitted_event.wait(1):
+                    on_admitted()
+                    return
+
+        threading.Thread(target=watch_admission, name=f"admission-{key}", daemon=True).start()
     try:
         return TeamsMeetingRecorder().record_meeting_with_ws_audio_server(
-            meeting_url, max_seconds=max_seconds, stop_event=stop_event
+            meeting_url, max_seconds=max_seconds, stop_event=stop_event, admitted_event=admitted_event
         )
     finally:
+        done.set()
         with _ACTIVE_LOCK:
             _active.pop(key, None)
 
@@ -69,9 +91,9 @@ def record_meeting(meeting_url: str, max_seconds: int | None = None, key: str | 
 def request_stop(key: str) -> bool:
     """
     Asks the recording with this key to leave the meeting now; what was recorded is kept
-    and the next steps (slicing, whisper, minutes) run as usual. The recorder checks the
-    request about once a second, once it is inside the meeting. False when that recording
-    is not running.
+    and the next steps (slicing, whisper, minutes) run as usual. While the bot still waits
+    in the lobby, the join is cancelled instead (NotAdmitted "cancelled"). The recorder
+    checks the request about once a second. False when that recording is not running.
     """
     with _ACTIVE_LOCK:
         event = _active.get(key)

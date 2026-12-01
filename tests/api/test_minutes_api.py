@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from gravai.api.minutes import DOCX_MEDIA_TYPE, router
 from gravai.jobs.runtime import JobsRuntime
 from gravai.jobs.store import JobStore
+from gravai.minutes import llm
 
 
 def seg(start, end, text):
@@ -481,3 +482,137 @@ def test_custom_sections_show_their_english_in_the_word_file(client, runtime, sh
     runtime.worker.run(job["id"])
     texts = [p.text for p in Document(io.BytesIO(client.get(f"/minutes/jobs/{job['id']}/download").content)).paragraphs]
     assert "Riscos do cliente / Customer risks" in texts and "Decisões / Decisions" in texts
+
+
+def test_stop_in_the_lobby_cancels_the_join(client, runtime, monkeypatch):
+    job = runtime.store.create("record_and_generate", "daily", {}, {"meeting_url": "https://teams.live.com/meet/1"})
+    runtime.store.update(job.id, status="running", stage="joining")
+    calls = []
+    monkeypatch.setattr("gravai.recording.pipeline.request_stop", lambda key: calls.append(key) or True)
+    assert client.post(f"/minutes/jobs/{job.id}/stop").status_code == 202 and calls == [job.id]
+
+
+def _failed(runtime, kind, params, code):
+    job = runtime.store.create(kind, "dell", {"projeto": "X", "data": "01/10/2026"}, params)
+    return runtime.store.update(job.id, status="failed", error={"code": code, "message": "x"})
+
+
+@pytest.mark.parametrize("code", ["not_admitted", "join_cancelled", "join_failed", "recording_failed"])
+def test_retry_without_a_recording_sends_the_bot_again(client, runtime, code):
+    job = _failed(runtime, "record_and_generate", {"meeting_url": "https://teams.live.com/meet/1"}, code)
+    response = client.post(f"/minutes/jobs/{job.id}/retry")
+    assert response.status_code == 202
+    body = response.json()
+    assert body["id"] == job.id and body["status"] == "queued" and body["error"] is None
+    assert body["finished_at"] is None
+
+
+def test_retry_with_a_recording_generates_again_without_recording(client, runtime, tmp_path):
+    folder = tmp_path / "rec_tracks"
+    write_recording(folder, {"Ana": [seg(0.0, 2.0, "Fala da Ana.")]})
+    params = {"meeting_url": "https://teams.live.com/meet/1", "tracks_dir": str(folder)}
+    job = _failed(runtime, "record_and_generate", params, "llm_unreachable")
+
+    response = client.post(f"/minutes/jobs/{job.id}/retry")
+    assert response.status_code == 202
+    assert (response.json()["status"], response.json()["stage"]) == ("running", "waiting")
+    assert runtime.store.get(job.id).params["retry"] is True
+    done = runtime.worker.run(job.id)  # whisper is skipped: the transcription is on disk
+    assert done.status == "done", done.error
+
+
+def test_retry_refuses_what_cannot_help(client, runtime, tmp_path, dell_body):
+    no_audio = _failed(runtime, "record_and_generate", {"meeting_url": "https://teams.live.com/meet/1"}, "no_audio")
+    assert client.post(f"/minutes/jobs/{no_audio.id}/retry").status_code == 409
+    gone = _failed(
+        runtime,
+        "record_and_generate",
+        {"meeting_url": "https://teams.live.com/meet/1", "tracks_dir": str(tmp_path / "deleted")},
+        "transcription_failed",
+    )
+    assert "no longer on the server" in client.post(f"/minutes/jobs/{gone.id}/retry").json()["detail"]
+    queued = client.post("/minutes/from-transcript", json=dell_body).json()["id"]
+    assert client.post(f"/minutes/jobs/{queued}/retry").status_code == 409
+    assert client.post("/minutes/jobs/nope/retry").status_code == 404
+
+
+def test_retry_of_a_transcript_job_runs_it_again(client, runtime, dell_body):
+    job_id = client.post("/minutes/from-transcript", json=dell_body).json()["id"]
+    runtime.store.update(job_id, status="failed", error={"code": "llm_unreachable", "message": "x"})
+    assert client.post(f"/minutes/jobs/{job_id}/retry").json()["status"] == "queued"
+    assert runtime.worker.run(job_id).status == "done"
+
+
+def test_participants_can_carry_their_institution(client, runtime, dell_body):
+    people = [{"name": "Maxwell Silva", "institution": "UFCG"}, "Beatriz", {"name": "Joana", "institution": " "}]
+    job_id = client.post("/minutes/from-transcript", json={**dell_body, "participants": people}).json()["id"]
+    job = runtime.store.get(job_id)
+    assert job.params["participants"] == ["Maxwell Silva", "Beatriz", "Joana"]
+    assert job.params["institutions"] == {"Maxwell Silva": "UFCG"}
+    done = runtime.worker.run(job_id)
+    assert done.status == "done", done.error
+    assert done.result.participants == ["Maxwell Silva", "Beatriz", "Joana"]  # plain names in the result
+
+    from docx import Document
+
+    text = "\n".join(
+        [p.text for p in Document(done.docx_path).paragraphs]
+        + [c.text for t in Document(done.docx_path).tables for r in t.rows for c in r.cells]
+    )
+    assert "Maxwell Silva (UFCG)" in text and "Beatriz (" not in text
+
+
+def test_llm_settings_screen(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setenv("LLM_API_KEY", "")
+    assert client.get("/minutes/settings/llm").json()["source"] == "env"
+    body = {
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "api_key": "gsk-new-key-7777",
+        "price_input_per_mtok": 0.1,
+        "price_output_per_mtok": 0.5,
+    }
+    saved = client.put("/minutes/settings/llm", json=body)
+    assert saved.status_code == 200
+    assert saved.json()["model"] == "openai/gpt-oss-20b" and saved.json()["api_key_hint"] == "…7777"
+    assert "gsk-new-key-7777" not in saved.text
+    assert client.put("/minutes/settings/llm", json={**body, "provider": "nope"}).status_code == 422
+    assert client.delete("/minutes/settings/llm").json()["source"] == "env"
+
+
+def test_llm_settings_test_call_uses_the_given_choice(client, monkeypatch):
+    seen = {}
+
+    def fake_reply(system, user, rate_limit_waits=None, settings=None):
+        seen["model"] = settings.LLM_MODEL
+        return llm.ChatReply(content="ok", model=settings.LLM_MODEL, seconds=0.1)
+
+    monkeypatch.setattr(llm, "generate_reply", fake_reply)
+    response = client.post(
+        "/minutes/settings/llm/test", json={"provider": "openai", "model": "gpt-5-mini", "api_key": "k"}
+    )
+    assert response.status_code == 200 and response.json()["ok"] and seen["model"] == "gpt-5-mini"
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("401 invalid key")
+
+    monkeypatch.setattr(llm, "generate_reply", broken)
+    failed = client.post("/minutes/settings/llm/test", json={"provider": "openai", "model": "x", "api_key": "k"})
+    assert failed.status_code == 502 and "invalid key" in failed.json()["detail"]
+
+
+def test_llm_settings_need_the_admin_key_when_set(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_API_KEY", "admin-secret")
+    assert client.get("/minutes/settings/llm").status_code == 403
+    assert client.get("/minutes/settings/llm", headers={"X-Admin-Key": "admin-secret"}).status_code == 200
+
+
+def test_minutes_report_their_cost_when_a_price_is_set(client, runtime, dell_body, monkeypatch):
+    job_id = client.post("/minutes/from-transcript", json=dell_body).json()["id"]
+    assert "cost_usd" not in runtime.worker.run(job_id).result.llm_usage  # no price saved: no cost
+
+    monkeypatch.setattr("gravai.minutes.usage_log.llm_settings.cost_usd", lambda prompt, completion: 0.012)
+    job_id = client.post("/minutes/from-transcript", json=dell_body).json()["id"]
+    usage = runtime.worker.run(job_id).result.llm_usage
+    assert usage["cost_usd"] == 0.012 and usage["cost_per_meeting_hour_usd"] > 0

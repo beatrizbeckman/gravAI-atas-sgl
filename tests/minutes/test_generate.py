@@ -324,3 +324,10 @@ def test_decisions_that_repeat_an_action_or_the_next_meeting_are_dropped():
     out = drop_repeated_decisions(minutes)
 
     assert [(d["id"], d["decisao"][:12]) for d in out["decisoes"]] == [("D1", "Priorizar a "), ("D2", "Usar o pyann")]
+
+
+def test_with_institutions_only_where_there_is_one():
+    from gravai.minutes.generate import with_institutions
+
+    assert with_institutions(["Ana", "Bia"], {"Ana": " UFCG ", "Bia": ""}) == ["Ana (UFCG)", "Bia"]
+    assert with_institutions(["Ana"], None) == ["Ana"]

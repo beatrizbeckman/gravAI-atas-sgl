@@ -225,6 +225,12 @@ def _name_words(name: str) -> list[str]:
     return re.findall(r"[a-z]+", plain)
 
 
+def with_institutions(participants: list[str], institutions: dict[str, str] | None) -> list[str]:
+    """ "Ana Lima" -> "Ana Lima (UFCG)" for the participants that have an institution."""
+    institutions = {k.strip(): v.strip() for k, v in (institutions or {}).items() if v and v.strip()}
+    return [f"{p} ({institutions[p]})" if p in institutions else p for p in participants]
+
+
 def full_participant_names(template: MinutesTemplate, minutes: dict, participants: list[str]) -> dict:
     """
     A table cell that is only part of one participant's name ("Clara") becomes the full name
@@ -293,11 +299,14 @@ def generate_minutes(
     retries: int = LLM_RETRIES,
     progress: ProgressCallback | None = None,
     call_llm: LLMCallable | None = None,
+    institutions: dict[str, str] | None = None,
 ) -> GenerationResult:
     """
     Runs the whole pipeline and writes the .docx to output_path.
 
     - participants: when None, the distinct speakers of the transcript, sorted.
+    - institutions: participant name -> institution, shown next to the name in the prompt and
+      in the participants of the .docx ("Ana Lima (UFCG)").
     - progress: called with "generating" and "rendering" so a job can expose its stage.
     - call_llm: (system, user) -> reply text or llm.ChatReply; defaults to
       minutes.llm.generate_reply, whose token usage ends up in result.usage.
@@ -319,6 +328,7 @@ def generate_minutes(
     participants = (
         [p.strip() for p in participants if p.strip()] if participants else sorted({u.speaker for u in utterances})
     )
+    listed = with_institutions(participants, institutions)
 
     report("generating")
     system = build_system_prompt(template)
@@ -327,10 +337,10 @@ def generate_minutes(
 
     partials = []
     for i, part in enumerate(parts, 1):
-        user = build_user_prompt(template, part, header, participants, part=(i, len(parts)) if len(parts) > 1 else None)
+        user = build_user_prompt(template, part, header, listed, part=(i, len(parts)) if len(parts) > 1 else None)
         partials.append(_ask(template, system, user, calls, retries))
     if len(partials) > 1:
-        minutes = _merge(template, system, partials, header, participants, max_chars, calls, retries)
+        minutes = _merge(template, system, partials, header, listed, max_chars, calls, retries)
     else:
         minutes = partials[0]
     minutes = drop_repeated_decisions(full_participant_names(template, minutes, participants))
@@ -338,7 +348,7 @@ def generate_minutes(
     report("rendering")
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     try:
-        write_minutes(template, header, participants, minutes, output_path, resolve_logo(template))
+        write_minutes(template, header, listed, minutes, output_path, resolve_logo(template))
     except Exception as exc:
         raise MinutesError("internal", f"could not write the .docx: {exc}") from exc
 

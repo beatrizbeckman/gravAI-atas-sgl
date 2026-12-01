@@ -17,7 +17,17 @@ from pydantic import BaseModel, model_validator
 
 from gravai.config import Settings
 from gravai.models import Session
-from gravai.recording.utils import AloneWatcher, _load_text, _meeting_origin, _write_vad_timeline, page_says_alone
+from gravai.recording.utils import (
+    AdmissionWatcher,
+    AloneWatcher,
+    JoinFailed,
+    NotAdmitted,
+    _load_text,
+    _meeting_origin,
+    _write_vad_timeline,
+    page_says_alone,
+    page_says_lobby,
+)
 
 _WS_PROC: subprocess.Popen | None = None
 _WS_LOCK = threading.Lock()
@@ -43,6 +53,11 @@ _LOBBY_TEXT = re.compile(r"let you in", re.IGNORECASE)
 _PREJOIN_TIMEOUT_S = 150
 _ALONE_CHECK_EVERY_S = 5
 _ERROR_SCREEN_GRACE_S = 20
+# Elements that only exist on the meeting stage, never in the lobby: participant tiles and the leave button.
+_STAGE_SELECTOR = (
+    '[data-tid="voice-level-stream-outline"], #hangup-button, [data-tid="hangup-main-btn"], [data-tid="call-hangup"]'
+)
+_DENIED_TEXTS = ("denied access", "you've been removed", "acesso negado", "negou sua entrada", "foi removido")
 
 
 def _screenshot(page: Page, output_dir: str, name: str) -> None:
@@ -168,6 +183,49 @@ def _wait_for_admission_hint(page: Page) -> None:
         print("[teams] lobby message not detected; the bot may already be in the meeting")
 
 
+def _page_text(page: Page) -> str:
+    try:
+        return page.evaluate("() => document.body ? document.body.innerText : ''") or ""
+    except Exception:
+        return ""  # page navigating: decide on the next check
+
+
+def _wait_until_admitted(page: Page, output_dir: str, stop_event, lobby_timeout_s: int) -> None:
+    """
+    Waits in the lobby until someone lets the bot in. Raises NotAdmitted when Teams denies
+    it (or the meeting ends meanwhile), when lobby_timeout_s pass, or when the API cancels.
+    """
+    watcher = AdmissionWatcher(lobby_timeout_s)
+    rejected = page.locator("h1[id='calling-retry-screen-title']")
+    ended = page.locator("span:has-text('Did you leave by mistake?')").or_(
+        page.get_by_role("button", name=re.compile(r"^rejoin$", re.IGNORECASE))
+    )
+    while True:
+        if stop_event is not None and stop_event.is_set():
+            _screenshot(page, output_dir, "lobby_cancelled")
+            raise NotAdmitted("cancelled", "the join was cancelled while the bot waited in the lobby")
+        text = _page_text(page)
+        try:
+            denied = rejected.is_visible() or ended.first.is_visible()
+        except Exception:
+            denied = False
+        if denied or any(t in text.lower().replace("’", "'") for t in _DENIED_TEXTS):
+            _screenshot(page, output_dir, "not_admitted")
+            raise NotAdmitted("rejected", "Teams did not let the bot in (denied, or the meeting ended)")
+        try:
+            on_stage = page.locator(_STAGE_SELECTOR).first.is_visible()
+        except Exception:
+            on_stage = False
+        decision = watcher.update(page_says_lobby(text), on_stage, time.time())
+        if decision == "admitted":
+            print("[teams] the bot is inside the meeting")
+            return
+        if decision == "lobby_timeout":
+            _screenshot(page, output_dir, "not_admitted")
+            raise NotAdmitted("lobby_timeout", f"nobody let the bot in within {lobby_timeout_s}s")
+        page.wait_for_timeout(1_000)
+
+
 class MeetingRecorder(BaseModel):
     rtc_intercept_js_path: str
     vad_observer_js_path: str
@@ -186,6 +244,7 @@ class MeetingRecorder(BaseModel):
         vad_meta: dict,
         max_seconds: int | None = None,
         stop_event=None,
+        admitted_event=None,
     ) -> Session:
         pass
 
@@ -204,10 +263,13 @@ class MeetingRecorder(BaseModel):
         debug: bool = False,
         max_seconds: int | None = None,
         stop_event=None,
+        admitted_event=None,
     ):
         """
         Records until the meeting ends, max_seconds (default MAX_RECORDING_SECONDS) elapse or
-        stop_event (a multiprocessing Event) is set. Returns the tracks folder.
+        stop_event (a multiprocessing Event) is set. Returns the tracks folder. admitted_event
+        (optional) is set once the bot is inside the meeting. Raises JoinFailed when the
+        meeting page could not be opened and NotAdmitted when the bot was never let in.
         """
         settings = Settings()
         debug = debug or settings.RECORDING_DEBUG
@@ -235,6 +297,7 @@ class MeetingRecorder(BaseModel):
                 vad_meta,
                 max_seconds,
                 stop_event,
+                admitted_event,
             ),
         )
         p_join_browser.start()
@@ -249,6 +312,11 @@ class MeetingRecorder(BaseModel):
             ) from None
         if res_type == "stop":
             return tracks_output_dir
+        elif res_type == "not_admitted":
+            reason, _, detail = message.partition("|")
+            raise NotAdmitted(reason, detail)
+        elif res_type == "join_failed":
+            raise JoinFailed(message)
         elif res_type == "exception":
             raise RuntimeError(f"Recording process raised an exception: {message}")
         raise RuntimeError("Did not receive expected start/stop signals from recording process.")
@@ -345,6 +413,7 @@ class TeamsMeetingRecorder(MeetingRecorder):
         vad_meta: dict,
         max_seconds: int | None = None,
         stop_event=None,
+        admitted_event=None,
     ) -> Session:
         page = None
         with sync_playwright() as p:
@@ -369,10 +438,12 @@ class TeamsMeetingRecorder(MeetingRecorder):
                 page = context.new_page()
                 page.set_default_timeout(20_000)
 
-                _open_meeting_page(page, meeting_url)
-
-                input_box = _wait_for_prejoin(page, output_dir, debug)
-                _fill_name_and_join(page, input_box)
+                try:
+                    _open_meeting_page(page, meeting_url)
+                    input_box = _wait_for_prejoin(page, output_dir, debug)
+                    _fill_name_and_join(page, input_box)
+                except Exception as exc:
+                    raise JoinFailed(str(exc)) from exc
                 _wait_for_admission_hint(page)
                 _screenshot(page, output_dir, "after_join")
 
@@ -381,6 +452,12 @@ class TeamsMeetingRecorder(MeetingRecorder):
                     page.evaluate("() => { if (window.__vadSnapshotRoster) { window.__vadSnapshotRoster(); } }")
                 except Exception as exc:
                     print(f"[vad] failed to initialize timeline: {exc}")
+
+                _wait_until_admitted(page, output_dir, stop_event, Settings().LOBBY_TIMEOUT_SECONDS)
+                vad_meta["admitted_ms"] = int(time.time() * 1000)
+                if admitted_event is not None:
+                    admitted_event.set()
+                _screenshot(page, output_dir, "admitted")
 
                 print("Listening and capturing per-track audio...")
 
@@ -464,6 +541,14 @@ class TeamsMeetingRecorder(MeetingRecorder):
                 browser.close()
 
                 q.put(("stop", None))
+            except NotAdmitted as e:
+                print(f"Not admitted to the meeting ({e.reason}): {e}")
+                q.put(("not_admitted", f"{e.reason}|{e}"))
+            except JoinFailed as e:
+                print(f"Could not open the meeting: {e}")
+                if page is not None:
+                    _screenshot(page, output_dir, "failure")
+                q.put(("join_failed", str(e)))
             except Exception as e:
                 print(f"Error in recording process: {e}")
                 if page is not None:
