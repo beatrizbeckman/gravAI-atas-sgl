@@ -29,6 +29,11 @@
   .paper .g .c { height: .22rem; background: #2563b0; }
   .paper .g .r { height: .17rem; background: #c9c8c4; }
   .sel .paper { background: #f6f5f1; }
+  /* The project's models in one row that scrolls sideways, with a thin bar (more than fit in the dialog). */
+  .trilho { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--color-base-content) 30%, transparent) transparent; scroll-snap-type: x proximity; }
+  .trilho > * { flex: none; scroll-snap-align: start; }
+  /* The ⋯ menu of a model card: a popover, so the scrolling row does not cut it. Placed by abrirMenu(). */
+  #menu-modelo, .menu-baixar { inset: auto; margin: 0; }
   /* Readable preview of a template */
   .pagina { background: #fff; color: #18181b; border-radius: 4px; padding: 28px 30px; font-size: 13px; }
   .pagina .h { color: #1e4f8a; font-weight: 700; text-transform: uppercase; margin-top: 14px; font-size: 12px; }
@@ -48,6 +53,9 @@
   /* The Word pages inside "Ver ata": white sheets on the dialog background, scrolling sideways on small screens. */
   #ata-folha { overflow-x: auto; }
   #ata-folha .docx-wrapper { background: transparent; padding: 16px 0; }
+  /* Previews of an own Word model (editor and eye of the card): the same pages, smaller. */
+  .previa-word .docx-wrapper { background: transparent; padding: 12px 0; zoom: .7; }
+  .previa-word .docx-wrapper > section.docx { margin-bottom: 12px; box-shadow: 0 2px 10px rgb(0 0 0 / .35); }
   #ata-folha .docx-wrapper > section.docx { margin-bottom: 16px; box-shadow: 0 2px 10px rgb(0 0 0 / .35); }
 </style>
 </head>
@@ -120,7 +128,24 @@
             <span class="bg-base-300 inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold">1</span>
             <span class="font-semibold">Modelo de ata</span><span class="text-error">*</span>
           </div>
-          <div id="galeria" class="flex flex-wrap gap-4"></div>
+          <!-- "+ Novo modelo" stays still on the left; the project's models scroll sideways next to it. -->
+          <div class="flex items-stretch gap-4">
+            <div class="flex-none pt-3">
+              <button type="button" id="novo-modelo" class="group block w-28 text-left" aria-haspopup="menu">
+                <div class="rounded-md border-2 border-transparent p-0.5">
+                  <div class="border-base-content/25 text-base-content/60 group-hover:border-info group-hover:text-info flex aspect-[1/1.25] flex-col items-center justify-center rounded border border-dashed px-2 text-center text-xs transition">
+                    <span class="text-3xl font-light">+</span>
+                  </div>
+                </div>
+                <div class="mt-2 text-sm font-medium leading-tight">Novo modelo</div>
+              </button>
+              <div id="n-modelos" class="text-base-content/60 text-xs"></div>
+            </div>
+            <div class="bg-base-300 w-px flex-none"></div>
+            <div id="galeria" class="trilho flex min-w-0 flex-1 gap-4 overflow-x-auto pb-3 pr-3 pt-3"></div>
+          </div>
+          <div id="menu-modelo" popover class="bg-base-100 border-base-300 text-base-content rounded-box w-64 border p-2 shadow-xl"></div>
+          <input id="arquivo-word" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
 
           <!-- "A IA vai preencher": the sections of the chosen model -->
           <div class="bg-base-200 mt-4 flex flex-wrap items-center gap-2 rounded-md px-3 py-2 text-sm">
@@ -151,7 +176,6 @@
             <div class="form-control">
               <span class="label-text mb-2 text-sm">Título da ata <span class="text-error">*</span></span>
               <input id="titulo" type="text" class="input input-bordered w-full" placeholder="Ex.: Ata semanal Dell – 28/10/2026">
-              <div id="numero-ata" class="mt-3 hidden"></div>
             </div>
             <div class="form-control">
               <span class="label-text mb-2 text-sm">Link da reunião no Microsoft Teams <span class="text-error">*</span></span>
@@ -159,7 +183,15 @@
               <div class="mt-2"><button type="button" id="usar-ultimo-link" class="btn btn-xs btn-info btn-soft hidden"></button></div>
             </div>
           </div>
-          <div id="campos-extras" class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2"></div>
+          <!-- Spoken language: whisper transcribes in it and the minutes are written in it. -->
+          <div class="mt-4">
+            <span id="idioma-rotulo" class="label-text mb-2 block text-sm">Idioma falado na reunião</span>
+            <div class="join" role="radiogroup" aria-labelledby="idioma-rotulo">
+              <input class="join-item btn btn-sm" type="radio" name="idioma" value="pt" aria-label="Português" checked>
+              <input class="join-item btn btn-sm" type="radio" name="idioma" value="en" aria-label="English">
+            </div>
+            <span class="text-base-content/60 mt-2 block text-xs">A ata é escrita no idioma da reunião. Títulos e campos saem em português e, em itálico, em inglês.</span>
+          </div>
         </section>
 
         <!-- 3 · Quem está na reunião -->
@@ -211,7 +243,19 @@
       </div>
 
       <div class="corpo space-y-6 px-6 py-6">
-        <div>
+        <!-- Own Word file: the minutes are written into it; only the ticked sections change. -->
+        <div id="bloco-word" class="hidden">
+          <div role="alert" class="alert alert-info alert-soft text-sm">
+            <span>A ata sai <b>no seu próprio Word</b>: logo, cabeçalho, fontes e cores ficam iguais. A cada reunião, só o conteúdo das seções marcadas abaixo e os campos (data, horário, projeto, participantes) mudam.</span>
+          </div>
+          <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm">Prévia do seu Word: <span class="text-base-content/60">o que está entre « » é o que muda a cada reunião.</span></span>
+            <button type="button" id="word-trocar" class="btn btn-xs btn-outline">Enviar outra versão do Word</button>
+          </div>
+          <div id="word-previa" class="bg-base-200 mt-2 max-h-96 overflow-auto rounded-md"></div>
+        </div>
+
+        <div id="bloco-descricao">
           <span class="mb-2 block text-sm">Como você quer a ata? <span class="text-error">*</span></span>
           <textarea id="m-texto" class="textarea textarea-bordered w-full" rows="3"
             placeholder="Ex.: Quero o objetivo do projeto, as decisões, as dúvidas que ficaram e as tarefas com quem faz e até quando."></textarea>
@@ -223,12 +267,15 @@
           </div>
         </div>
 
-        <div class="flex flex-wrap items-end gap-3">
-          <label class="min-w-64 flex-1">
-            <span class="mb-2 block text-sm">Tom <span class="text-base-content/50">(opcional)</span></span>
-            <input id="m-tom" type="text" class="input input-bordered w-full" placeholder="Ex.: formal, em terceira pessoa">
-          </label>
-          <button type="button" id="transformar" class="btn btn-outline">✦ Transformar em seções</button>
+        <!-- Writing style: free text; the buttons only write (or erase) common phrases in it. -->
+        <div>
+          <label for="m-tom" class="mb-2 block text-sm">Estilo da escrita <span class="text-base-content/50">(opcional)</span></label>
+          <div id="estilos" class="mb-3 flex flex-wrap gap-2"></div>
+          <div class="flex flex-wrap items-center gap-3">
+            <input id="m-tom" type="text" class="input input-bordered min-w-64 flex-1" placeholder="Clique nas sugestões acima ou escreva do seu jeito">
+            <button type="button" id="transformar" class="btn btn-outline">✦ Transformar em seções</button>
+          </div>
+          <span class="text-base-content/60 mt-2 block text-xs">Em branco, a ata sai formal e objetiva, em 3ª pessoa.</span>
         </div>
 
         <div class="border-base-300 border-t pt-6">
@@ -236,7 +283,7 @@
             <span class="font-semibold">Seções que a IA vai preencher <span id="n-secoes" class="text-base-content/50 font-normal"></span></span>
             <button type="button" id="add-secao" class="btn btn-sm btn-ghost text-info border-info/40 border-dashed">+ Seção</button>
           </div>
-          <div class="text-base-content/60 mb-1 hidden gap-2 pl-8 text-xs lg:grid lg:grid-cols-[1.6fr_1fr_3fr_auto]">
+          <div id="secoes-cabecalho" class="text-base-content/60 mb-1 hidden gap-2 pl-8 text-xs lg:grid lg:grid-cols-[1.6fr_1fr_3fr_auto]">
             <span>Título</span><span>Tipo</span><span>Instruções (opcional)</span><span class="w-28"></span>
           </div>
           <div id="secoes" class="space-y-2"></div>
@@ -246,13 +293,13 @@
         <div class="border-base-300 flex flex-wrap items-center gap-x-5 gap-y-3 border-t pt-5">
           <label class="flex cursor-pointer items-center gap-3">
             <input id="salvar-projeto" type="checkbox" class="checkbox checkbox-sm checkbox-info">
-            <span class="text-sm">Salvar como modelo do projeto</span>
+            <span id="salvar-rotulo" class="text-sm">Salvar nos modelos do projeto</span>
           </label>
           <label class="flex items-center gap-2 text-sm">
             <span>Nome <span class="text-error">*</span></span>
             <input id="m-nome" type="text" class="input input-bordered input-sm w-56" placeholder="Ex.: Ata semanal Dell">
           </label>
-          <span class="text-base-content/60 text-xs">Vira o padrão das próximas reuniões.</span>
+          <span id="salvar-dica" class="text-base-content/60 text-xs"></span>
         </div>
         <div id="editor-erro" class="text-error text-sm"></div>
       </div>
@@ -273,7 +320,8 @@
     <h3 class="text-lg font-bold" id="ata-titulo">Ata</h3>
     <div role="alert" class="alert alert-warning alert-soft my-3 flex flex-wrap text-sm">
       <span class="flex-1">Rascunho gerado por IA. Baixe o Word para revisar e editar antes de compartilhar.</span>
-      <button id="ata-word" class="btn btn-sm btn-primary">Baixar Word</button>
+      <button id="ata-baixar" class="btn btn-sm btn-primary" aria-haspopup="menu">Baixar ▾</button>
+      <div id="menu-baixar-ata" popover class="menu-baixar bg-base-100 border-base-300 text-base-content rounded-box w-56 border p-2 shadow-xl"></div>
     </div>
     <!-- The .docx itself, drawn by docx-preview: what is shown here is exactly what is downloaded. -->
     <div id="ata-folha" class="bg-base-200 rounded-md"></div>
@@ -282,6 +330,8 @@
 </dialog>
 
 <div class="toast toast-end z-50" id="toasts"></div>
+<!-- "Baixar ▾" of a minutes in the list: Word, then PDF. -->
+<div id="menu-baixar" popover class="menu-baixar bg-base-100 border-base-300 text-base-content rounded-box w-56 border p-2 shadow-xl"></div>
 
 <script>
 (() => {
@@ -290,7 +340,8 @@
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const store = {
     get(key, fallback) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; } },
-    set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: the simulation just forgets */ } },
+    // Returns the error (blocked site data, full quota…) instead of hiding it; null when saved.
+    set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return null; } catch (err) { console.error(`localStorage ${key}:`, err); return err; } },
   };
   const toast = (msg, kind = "info") => {
     const el = document.createElement("div");
@@ -349,6 +400,8 @@
   //   membrosProjeto    -> $projeto->usuarios() with an approved link, the people registered in the project,
   //                        same shape as participantesProjeto ({id, name, foto_url, funcao}) but not paginated
   //   auth.user         -> who is logged in (author of the minutes)
+  //   modelosAta        -> the project's minutes models (a table of the SGL: projeto_id, spec, padrão), see
+  //                        modelosDoProjeto(); here only the starting value, what the person changes goes to localStorage
   // Only this block is fake; the rest of the page uses it exactly as the SGL component will.
   const SGL = {
     projeto: { id: "sgl-demo-dell", nome: "Controle Remoto Universal", cliente: "Dell Technologies" },
@@ -361,37 +414,74 @@
       { id: 6, name: "Pedro Alves", foto_url: null, funcao: "Estagiário" },
     ],
     usuario: { id: 1, name: "Cláudio Campelo" },
+    // A new project starts with only the Daily, the test model kept for the tests (01/12).
+    modelosAta: { modelos: [{ id: "pronto-daily", laboratorio: "daily" }], padrao: null },
   };
   const projeto = { ...SGL.projeto, membros: SGL.membrosProjeto.map((m) => m.name) };
   const USUARIO = SGL.usuario.name;
-  const modelosDosProjetos = () => store.get("sgl-modelos-projeto", {});   // projeto_id -> custom
   const reunioesSalvas = () => store.get("sgl-reunioes", {});               // job id -> {titulo, autor, participantes, pedido…}
   const ultimosLinks = () => store.get("sgl-ultimo-link", {});              // projeto_id -> {link, quando}
   const presencas = () => store.get("sgl-presenca", {});                    // projeto_id -> members ticked last time
 
   // ----------------------------------------------------- models (gallery)
-  const DO_PROJETO = "modelo-do-projeto", PERSONALIZAR = "personalizar";
-  const AUTO_FORMATS = ["DD/MM/AAAA", "HH:MM – HH:MM", "DD/MM/AAAA · HH:MM – HH:MM"];
-  let templates = [];
-  let modelo = null;      // the custom model applied with "Usar este modelo" (card Personalizar)
+  // Everything is per project: each project has its own list of models (up to LIMITE_MODELOS), one of them
+  // the default, and any of them can be deleted, even all. Every model is made by the project's people
+  // (described, or imported from a Word file) and is sent as `custom`:
+  //   {id, name, tone, descricao, sections | instructions, base_docx?}
+  // The one exception is the Daily, a ready-made template of the API kept for the tests:
+  //   {id: "pronto-daily", laboratorio: "daily"}, sent as `template: "daily"`.
+  const PRONTOS = { daily: "Daily" };
+  let templates = []; // GET /minutes/templates: the ready-made ones' sections, for the thumbnail
+  const LIMITE_MODELOS = 10;
+  const TEMP = "nao-salvo";
+  let temporario = null;  // a model used only in this registration, without saving it (card "Não salvo")
   let rascunho = null;    // the copy being edited in the "Personalizar modelo" view
-  let escolha = null;     // gallery card: a template id, DO_PROJETO or PERSONALIZAR
+  let editando = null;    // what the editor is changing: {salvo: id} | {temp: true} | null (a new model)
+  let escolha = null;     // gallery card: a model id or TEMP
 
-  const modeloDoProjeto = () => modelosDosProjetos()[projeto.id] || null;
-  const fixedTemplates = () => templates.filter((t) => t.id !== "custom");
-  const NOMES = { dell: "Ata Dell", professores: "Ata com professores", daily: "Daily" };
-  const nomeTemplate = (t) => NOMES[t.id] || t.name;
   const secoesDe = (m) => (m?.sections?.length ? m.sections : m?.instructions ? [{ title: "Conteúdo", type: "paragraph" }] : null);
 
+  function modelosDoProjeto() {
+    const salvo = store.get("sgl-modelos", {})[projeto.id];
+    if (salvo) {
+      // Dell and professores left the page on 01/12 (only the Daily stays): drop the ones saved before.
+      const dados = clone(salvo);
+      dados.modelos = dados.modelos.filter((m) => !m.laboratorio || PRONTOS[m.laboratorio]);
+      if (!dados.modelos.some((m) => m.id === dados.padrao)) dados.padrao = null;
+      return dados;
+    }
+    // Before 30/11 the page kept a single custom model per project: it comes along as the default.
+    const antigo = store.get("sgl-modelos-projeto", {})[projeto.id];
+    const inicial = clone(SGL.modelosAta);
+    if (antigo) { inicial.modelos.unshift({ id: "m-antigo", ...antigo }); inicial.padrao = "m-antigo"; }
+    return inicial;
+  }
+  function salvarModelos(dados) {
+    const todos = store.get("sgl-modelos", {});
+    todos[projeto.id] = dados;
+    return store.set("sgl-modelos", todos);
+  }
+  const novoId = () => `m-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
   function opcoes() {
-    const proj = modeloDoProjeto();
+    const { modelos, padrao } = modelosDoProjeto();
     const lista = [];
-    if (proj) lista.push({ id: DO_PROJETO, nome: proj.name || "Modelo do projeto", selo: "Deste projeto", secoes: secoesDe(proj) });
-    fixedTemplates().forEach((t) => lista.push({ id: t.id, nome: nomeTemplate(t), desc: t.description, secoes: t.sections || [] }));
-    lista.push({ id: PERSONALIZAR, nome: modelo ? (modelo.name || "Ata personalizada") : "Personalizar", secoes: modelo ? secoesDe(modelo) : null });
+    if (temporario) lista.push({ id: TEMP, nome: temporario.name || "Ata personalizada", selo: "Não salvo", secoes: secoesDe(temporario), custom: temporario });
+    // The default first, the others in the order they were added.
+    [...modelos].sort((a, b) => (b.id === padrao) - (a.id === padrao)).forEach((m) => {
+      const ehPadrao = m.id === padrao;
+      if (m.laboratorio) {
+        const t = templates.find((x) => x.id === m.laboratorio);
+        if (t) lista.push({ id: m.id, nome: PRONTOS[t.id] || t.name, desc: t.description, secoes: t.sections || [], template: t.id, padrao: ehPadrao, selo: ehPadrao ? "★ Padrão" : "" });
+        return;
+      }
+      const selo = [ehPadrao ? "★ Padrão" : "", m.base_docx ? "Word próprio" : ""].filter(Boolean).join(" · ");
+      lista.push({ id: m.id, nome: m.name || "Modelo sem nome", secoes: secoesDe(m), custom: m, padrao: ehPadrao, selo });
+    });
     return lista;
   }
   const opcaoAtual = () => opcoes().find((o) => o.id === escolha);
+  const escolhaInicial = () => { const l = opcoes(); return (l.find((o) => o.padrao) || l[0])?.id || null; };
 
   function miniatura(secoes) {
     const corpo = (s) => {
@@ -407,24 +497,117 @@
   }
 
   function renderGaleria() {
-    $("galeria").innerHTML = opcoes().map((o) => {
+    const lista = opcoes();
+    const n = modelosDoProjeto().modelos.length;
+    $("n-modelos").textContent = `${n} de ${LIMITE_MODELOS}`;
+    $("galeria").innerHTML = lista.length ? lista.map((o) => {
       const ativo = o.id === escolha;
-      const pagina = o.secoes
-        ? miniatura(o.secoes)
-        : `<div class="border-base-content/25 text-base-content/60 flex aspect-[1/1.25] flex-col items-center justify-center rounded border border-dashed px-2 text-center text-xs"><span class="mb-2 text-2xl font-light">+</span>Descreva como quer a ata</div>`;
       return `<div data-escolha="${esc(o.id)}" role="button" tabindex="0" class="w-28 cursor-pointer ${ativo ? "sel" : ""}">
         <div class="relative rounded-md border-2 p-0.5 transition ${ativo ? "border-info" : "hover:border-base-content/30 border-transparent"}">
-          ${pagina}
+          ${miniatura(o.secoes || [])}
           ${ativo ? `<span class="bg-info text-info-content absolute -right-2.5 -top-2.5 inline-flex h-6 w-6 items-center justify-center rounded-full shadow">${ICON.check}</span>` : ""}
           ${ativo && o.secoes ? botaoOlho() : ""}
         </div>
-        <div class="mt-2 text-sm leading-tight ${ativo ? "font-semibold" : "font-medium"}">${esc(o.nome)}</div>
-        ${o.selo ? `<div class="text-info text-xs">${esc(o.selo)}</div>` : ""}
+        <div class="mt-2 flex items-start gap-1">
+          <div class="min-w-0 flex-1">
+            <div class="text-sm leading-tight ${ativo ? "font-semibold" : "font-medium"}">${esc(o.nome)}</div>
+            ${o.selo ? `<div class="${o.id === TEMP ? "text-warning" : "text-info"} text-xs">${esc(o.selo)}</div>` : ""}
+          </div>
+          <button type="button" data-menu="${esc(o.id)}" class="btn btn-ghost btn-xs btn-square -mr-1 -mt-0.5 text-base" title="Opções" aria-label="Opções de ${esc(o.nome)}" aria-haspopup="menu">⋯</button>
+        </div>
       </div>`;
-    }).join("");
+    }).join("") : `<div class="border-base-content/20 text-base-content/60 flex w-full items-center justify-center rounded-md border border-dashed px-6 py-10 text-center text-sm">Nenhum modelo neste projeto. Clique em <b class="text-base-content mx-1">+ Novo modelo</b> para criar um.</div>`;
   }
 
-  // Some lab templates keep their titles in capitals for the Word file; show them like the others.
+  // ------------------------------------------------------ ⋯ menu and "+ Novo modelo" menu
+  // One popover for both, drawn next to the button that opened it.
+  function abrirMenu(ancora, html) {
+    const m = $("menu-modelo");
+    m.innerHTML = html;
+    if (!m.matches(":popover-open")) m.showPopover();
+    const r = ancora.getBoundingClientRect();
+    const w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = `${Math.min(Math.max(8, r.left), innerWidth - w - 8)}px`;
+    m.style.top = `${r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - h - 4) : r.bottom + 4}px`;
+    m.querySelector("button:not([disabled])")?.focus();
+  }
+  const fecharMenu = () => { const m = $("menu-modelo"); if (m.matches(":popover-open")) m.hidePopover(); };
+  const itemMenu = (acao, rotulo, { id = "", perigo = false, off = false } = {}) =>
+    `<li><button type="button" data-acao="${acao}" data-id="${esc(id)}" ${off ? "disabled" : ""} class="${perigo ? "text-error" : ""} ${off ? "opacity-40" : ""}">${rotulo}</button></li>`;
+
+  function menuDoModelo(id) {
+    const o = opcoes().find((x) => x.id === id);
+    if (!o) return "";
+    let itens;
+    if (id === TEMP) itens = [itemMenu("editar", "Editar", { id }), itemMenu("descartar", "Descartar", { id, perigo: true })];
+    else itens = [
+      ...(o.template ? [] : [itemMenu("editar", "Editar", { id })]),
+      o.padrao ? itemMenu("tirar-padrao", "Deixar de ser o padrão", { id }) : itemMenu("padrao", "★ Definir como padrão", { id }),
+      itemMenu("excluir", "Excluir", { id, perigo: true }),
+    ];
+    return `<div class="text-base-content/60 truncate px-3 pb-1 pt-1 text-xs">${esc(o.nome)}</div><ul class="menu w-full p-0">${itens.join("")}</ul>`;
+  }
+  function confirmarExclusao(id) {
+    const o = opcoes().find((x) => x.id === id);
+    return `<div class="p-2 text-sm">
+      <div class="font-semibold">Excluir “${esc(o?.nome)}”?</div>
+      <p class="text-base-content/70 mt-1 text-xs">Sai da galeria deste projeto. As atas já geradas com ele continuam na lista.</p>
+      <div class="mt-3 flex justify-end gap-2">
+        <button type="button" class="btn btn-sm" data-acao="cancelar">Cancelar</button>
+        <button type="button" class="btn btn-sm btn-error" data-acao="confirmar-excluir" data-id="${esc(id)}">Excluir</button>
+      </div></div>`;
+  }
+  function menuNovo() {
+    const { modelos } = modelosDoProjeto();
+    const cheio = modelos.length >= LIMITE_MODELOS;
+    return `${cheio ? `<div class="bg-warning/15 text-warning mb-2 rounded px-3 py-2 text-xs">Limite de ${LIMITE_MODELOS} modelos atingido. Exclua um para salvar outro; dá para descrever um e usar só nesta reunião.</div>` : ""}
+      <ul class="menu w-full p-0">
+        ${itemMenu("do-zero", "✎ Descrever do zero")}
+        ${itemMenu("importar", "📄 Importar de uma ata (.docx)")}
+        ${modelos.some((m) => m.laboratorio === "daily") ? "" : itemMenu("add-daily", "↺ Daily (modelo de teste)", { off: cheio })}
+      </ul>`;
+  }
+
+  $("novo-modelo").addEventListener("click", (e) => abrirMenu(e.currentTarget, menuNovo()));
+
+  $("menu-modelo").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-acao]"); if (!b || b.disabled) return;
+    const id = b.dataset.id;
+    const dados = modelosDoProjeto();
+    const gravar = () => { const falha = salvarModelos(dados); if (falha) toast(`O navegador não deixou salvar (${falha.name}).`, "error"); return !falha; };
+    switch (b.dataset.acao) {
+      case "excluir": return abrirMenu(b, confirmarExclusao(id));
+      case "cancelar": return fecharMenu();
+      case "confirmar-excluir": {
+        const nome = opcoes().find((x) => x.id === id)?.nome;
+        dados.modelos = dados.modelos.filter((m) => m.id !== id);
+        if (dados.padrao === id) dados.padrao = null;
+        if (!gravar()) return;
+        if (escolha === id) escolha = escolhaInicial();
+        fecharMenu(); onModelChange();
+        return toast(`“${nome}” foi excluído deste projeto.`, "success");
+      }
+      case "padrao": case "tirar-padrao":
+        dados.padrao = b.dataset.acao === "padrao" ? id : null;
+        if (!gravar()) return;
+        fecharMenu(); renderGaleria(); return;
+      case "editar": fecharMenu();
+        return id === TEMP ? abrirEditor(temporario, { temp: true }) : abrirEditor(dados.modelos.find((m) => m.id === id), { salvo: id });
+      case "descartar":
+        temporario = null; if (escolha === TEMP) escolha = escolhaInicial();
+        fecharMenu(); return onModelChange();
+      case "do-zero": fecharMenu(); return abrirEditor(null, null);
+      case "importar": fecharMenu(); return escolherWord("novo");
+      case "add-daily": {
+        dados.modelos.push({ id: "pronto-daily", laboratorio: "daily" });
+        if (!gravar()) return;
+        escolha = "pronto-daily";
+        fecharMenu(); return onModelChange();
+      }
+    }
+  });
+
+  // Titles found in an own Word file are often in capitals; show them like the others.
   const legivel = (t) => (t === t.toUpperCase() ? t.charAt(0) + t.slice(1).toLowerCase() : t);
 
   function renderChips() {
@@ -437,32 +620,24 @@
 
   $("galeria").addEventListener("click", (e) => {
     if (e.target.closest("[data-previa]")) return alternarPrevia();
+    const menu = e.target.closest("[data-menu]");
+    if (menu) return abrirMenu(menu, menuDoModelo(menu.dataset.menu));
     const card = e.target.closest("[data-escolha]");
     if (card) escolher(card.dataset.escolha);
   });
   $("galeria").addEventListener("keydown", (e) => {
-    if (e.target.closest("[data-previa]")) return; // the eye is a real button: Enter/Space already click it
+    if (e.target.closest("button")) return; // the eye and ⋯ are real buttons: Enter/Space already click them
     const card = e.target.closest("[data-escolha]");
     if (card && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); escolher(card.dataset.escolha); }
   });
 
-  // The "Personalizar" card opens the editor; the choice only changes when the person clicks "Usar este modelo".
   function escolher(id) {
-    if (id === PERSONALIZAR) return abrirPersonalizar();
     escolha = id;
     onModelChange();
   }
 
   function onModelChange() {
-    const fixed = fixedTemplates().find((t) => t.id === escolha);
-    $("campos-extras").innerHTML = (fixed?.header || [])
-      .filter((f) => f.key !== "projeto" && f.key !== "numero" && !AUTO_FORMATS.includes(f.format || ""))
-      .map((f) => `<label class="form-control"><span class="label-text mb-2 text-sm">${esc(f.label)}${f.required ? ' <span class="text-error">*</span>' : ""}</span>${
-        f.values
-          ? `<select class="select select-bordered w-full" data-campo="${esc(f.key)}">${f.values.map((x) => `<option ${x === f.default ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`
-          : `<input type="text" class="input input-bordered w-full" data-campo="${esc(f.key)}" ${f.required ? "required" : ""}>`
-      }</label>`).join("");
-    renderNumero();
+    if (!opcaoAtual()) escolha = escolhaInicial();
     renderGaleria();
     renderChips();
     sugerirTitulo();
@@ -471,9 +646,9 @@
   // ------------------------------------------------------ preview
   function paginaGrande(secoes) {
     return `<div class="pagina"><div style="text-align:center;font-weight:700;letter-spacing:.05em">ATA DE REUNIÃO</div>${
-      secoes.map((s) => `<div class="h">${esc(s.title)}</div>${
+      secoes.map((s) => `<div class="h">${esc(s.title)}${s.title_en ? ` / <i>${esc(s.title_en)}</i>` : ""}</div>${
         s.type === "table" || s.type === "record"
-          ? `<table><tr>${(s.columns || s.fields || [{ label: "" }, { label: "" }]).map((c) => `<th>${esc(c.label)}</th>`).join("")}</tr><tr>${(s.columns || s.fields || [{}, {}]).map(() => "<td></td>").join("")}</tr></table>`
+          ? `<table><tr>${(s.columns || s.fields || [{ label: "" }, { label: "" }]).map((c) => `<th>${esc(c.label)}${c.label_en ? `<br><i>${esc(c.label_en)}</i>` : ""}</th>`).join("")}</tr><tr>${(s.columns || s.fields || [{}, {}]).map(() => "<td></td>").join("")}</tr></table>`
           : s.type === "bullets" ? '<div class="l" style="width:85%"></div><div class="l" style="width:70%"></div>'
           : '<div class="l"></div><div class="l" style="width:75%"></div>'
       }`).join("")}</div>`;
@@ -499,7 +674,14 @@
     previaAberta = true;
     $("previa-nome").textContent = o.nome;
     $("previa-desc").textContent = o.desc || o.secoes.map((s) => s.title).join(" · ");
-    $("previa-pagina").innerHTML = paginaGrande(o.secoes);
+    // An own Word model shows the Word itself; the others, a drawing of their sections.
+    if (o.custom?.base_docx) {
+      $("previa-pagina").className = "previa-word mx-auto max-h-96 overflow-auto";
+      renderPreviaDocx($("previa-pagina"), o.custom.base_docx, o.custom.sections.map((s) => s.key));
+    } else {
+      $("previa-pagina").className = "mx-auto max-w-2xl";
+      $("previa-pagina").innerHTML = paginaGrande(o.secoes);
+    }
     $("previa").classList.remove("hidden");
     atualizarOlho();
   }
@@ -526,22 +708,78 @@
     $("personalizar").classList.toggle("flex", qual === "personalizar");
   }
 
-  function abrirPersonalizar() {
-    // Starts from the custom model in use (applied or the project's), or blank.
-    const base = modelo || (escolha === DO_PROJETO ? modeloDoProjeto() : null);
-    rascunho = clone(base || { name: "", tone: "", descricao: "", sections: [] });
+  // base: the model to start from (null = blank). origem: {salvo: id} editing a saved model,
+  // {temp: true} editing the unsaved one, null for a new model.
+  function abrirEditor(base, origem) {
+    editando = origem;
+    const { id, ...resto } = base || {};
+    rascunho = clone(base ? resto : { name: "", tone: "", descricao: "", sections: [] });
     rascunho.sections = rascunho.sections || [];
     rascunho.descricao = rascunho.descricao || rascunho.instructions || "";
+    // Own Word model: its sections come from the file; no description, no "Transformar", no "+ Seção".
+    const word = !!rascunho.base_docx;
+    $("bloco-word").classList.toggle("hidden", !word);
+    ["bloco-descricao", "transformar", "add-secao"].forEach((x) => $(x).classList.toggle("hidden", word));
+    $("secoes-cabecalho").classList.toggle("lg:grid", !word);
+    if (word) renderPreviaDocx($("word-previa"), rascunho.base_docx, rascunho.secoesWord.filter((s) => s.usar).map((s) => s.key));
     $("m-texto").value = rascunho.descricao;
     $("m-tom").value = rascunho.tone || "";
     $("m-nome").value = rascunho.name || "";
-    $("salvar-projeto").checked = !modelo && escolha === DO_PROJETO;
+    // Saving: on for a saved model (overwrites it) and for a new one while there is room; off for the unsaved one.
+    const cheio = modelosDoProjeto().modelos.length >= LIMITE_MODELOS;
+    const podeSalvar = !!origem?.salvo || !cheio;
+    $("salvar-projeto").disabled = !podeSalvar;
+    $("salvar-projeto").checked = podeSalvar && !origem?.temp;
+    $("salvar-rotulo").textContent = origem?.salvo ? "Salvar as alterações neste modelo" : "Salvar nos modelos do projeto";
+    $("salvar-dica").textContent = !podeSalvar
+      ? `Limite de ${LIMITE_MODELOS} modelos atingido: este será usado só nesta reunião.`
+      : origem?.salvo ? "Desmarcado, as mudanças valem só para esta reunião." : "Desmarcado, o modelo vale só para esta reunião.";
     $("editor-erro").textContent = "";
     renderSecoes();
+    renderEstilos();
     mostrarTela("personalizar");
   }
 
+  // ---- writing style: phrases the buttons write into (or erase from) the free text field
+  // Each group is either a pair of opposites (choosing one swaps the other) or a single phrase.
+  const ESTILOS = [
+    [["Formal", "formal"], ["Informal", "informal"]],
+    [["3ª pessoa", "em 3ª pessoa"], ["1ª do plural (“decidimos…”)", "em 1ª pessoa do plural"]],
+    [["Resumida", "resumida"], ["Detalhada", "detalhada"]],
+    [["Dizer quem falou", "dizendo quem falou cada coisa"]],
+    [["Frases curtas", "com frases curtas"]],
+    [["Sem opinião de quem redige", "sem opinião de quem redige"]],
+  ];
+  const SEP = "[\\s,.;:]";
+  const frasePattern = (frase) => new RegExp(`(^|${SEP})${frase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|${SEP})`, "gi");
+  const temFrase = (texto, frase) => frasePattern(frase).test(texto);
+  const arrumar = (t) => t.replace(/\s+/g, " ").replace(/\s+([,.;:])/g, "$1").replace(/([,;:])(\s*[,;:])+/g, "$1")
+    .replace(/^[\s,.;:]+/, "").replace(/[\s,;:]+$/, "").trim();
+  const maiuscula = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  function alternarEstilo(frase) {
+    let t = $("m-tom").value;
+    if (temFrase(t, frase)) {
+      t = arrumar(t.replace(frasePattern(frase), "$1"));
+    } else {
+      ESTILOS.find((g) => g.some(([, f]) => f === frase)).forEach(([, f]) => { t = t.replace(frasePattern(f), "$1"); });
+      t = arrumar(t);
+      t = t ? `${t.replace(/\.+$/, "")}, ${frase}` : frase;
+    }
+    $("m-tom").value = maiuscula(t);
+    rascunho.tone = $("m-tom").value;
+    renderEstilos();
+  }
+  function renderEstilos() {
+    const t = $("m-tom").value;
+    $("estilos").innerHTML = ESTILOS.map((g) => `<div class="join">${g.map(([rotulo, frase]) => {
+      const on = temFrase(t, frase);
+      return `<button type="button" class="btn btn-xs join-item ${on ? "btn-info" : "btn-outline"}" data-estilo="${esc(frase)}" aria-pressed="${on}">${esc(rotulo)}</button>`;
+    }).join("")}</div>`).join("");
+  }
+  $("estilos").addEventListener("click", (e) => { const b = e.target.closest("[data-estilo]"); if (b) alternarEstilo(b.dataset.estilo); });
+
   function renderSecoes() {
+    if (rascunho.base_docx) return renderSecoesWord();
     const secoes = rascunho.sections;
     $("n-secoes").textContent = `(${secoes.length})`;
     $("secoes-vazio").classList.toggle("hidden", secoes.length > 0);
@@ -549,7 +787,10 @@
       <div>
         <div class="grid grid-cols-[1.5rem_1fr] items-center gap-2 lg:grid-cols-[1.5rem_1.6fr_1fr_3fr_auto]">
           <span class="text-base-content/60 text-center text-sm">${i + 1}</span>
-          <input type="text" class="input input-bordered input-sm w-full" data-i="${i}" data-f="title" value="${esc(s.title)}" placeholder="Ex.: Decisões">
+          <div class="flex flex-col gap-1">
+            <input type="text" class="input input-bordered input-sm w-full" data-i="${i}" data-f="title" value="${esc(s.title)}" placeholder="Ex.: Decisões">
+            <input type="text" class="input input-bordered input-xs w-full italic" data-i="${i}" data-f="title_en" value="${esc(s.title_en || "")}" placeholder="Em inglês (preenchido ao usar)" aria-label="Título em inglês">
+          </div>
           <select class="select select-bordered select-sm col-start-2 w-full lg:col-start-auto" data-i="${i}" data-f="type">${TIPOS.map(([v, r]) => `<option value="${v}" ${v === s.type ? "selected" : ""}>${r}</option>`).join("")}</select>
           <input type="text" class="input input-bordered input-sm col-start-2 w-full lg:col-start-auto" data-i="${i}" data-f="instructions" value="${esc(s.instructions)}" placeholder="${esc(EXEMPLOS[s.type] || "")}">
           <div class="join col-start-2 lg:col-start-auto">
@@ -560,17 +801,119 @@
         </div>
         ${s.type === "table" ? `<div class="mt-2 flex flex-wrap items-center gap-2 pl-8 text-sm">
           <span class="text-base-content/60 mr-1">Colunas:</span>
-          ${(s.columns || []).map((c, ci) => `<span class="bg-base-300 inline-flex items-center gap-2 rounded px-2 py-1 text-xs">${esc(c.label)}<button type="button" class="opacity-60 hover:opacity-100" data-tirar-coluna="${i}" data-c="${ci}" aria-label="Remover coluna">✕</button></span>`).join("")}
+          ${(s.columns || []).map((c, ci) => `<span class="bg-base-300 inline-flex items-center gap-2 rounded px-2 py-1 text-xs">${esc(c.label)}${c.label_en ? ` <i class="opacity-60">${esc(c.label_en)}</i>` : ""}<button type="button" class="opacity-60 hover:opacity-100" data-tirar-coluna="${i}" data-c="${ci}" aria-label="Remover coluna">✕</button></span>`).join("")}
           <input type="text" class="input input-xs border-info/50 text-info w-28 border-dashed" data-nova-coluna="${i}" placeholder="+ Coluna">
         </div>` : ""}
       </div>`).join("");
   }
 
+  // ---- own Word model ("Importar de uma ata"): POST /minutes/templates/docx (contract 3.8)
+  // The sections are the ones found in the file, in its order: only which ones the AI fills and the
+  // instructions can change. An unticked section stays in the Word exactly as it is.
+  const NOME_TIPO = Object.fromEntries(TIPOS);
+  function renderSecoesWord() {
+    const lista = rascunho.secoesWord;
+    $("n-secoes").textContent = `(${lista.filter((s) => s.usar).length} de ${lista.length} encontradas no seu Word)`;
+    $("secoes-vazio").classList.add("hidden");
+    $("secoes").innerHTML = lista.map((s, i) => `
+      <div class="border-base-300 rounded-md border px-3 py-2 ${s.usar ? "" : "opacity-60"}">
+        <div class="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 lg:grid-cols-[auto_1.3fr_1.2fr_2.5fr]">
+          <input type="checkbox" class="checkbox checkbox-sm checkbox-info" data-usar="${i}" ${s.usar ? "checked" : ""} aria-label="A IA preenche ${esc(s.title)}">
+          <span class="font-medium">${esc(legivel(s.title))}</span>
+          <span class="text-base-content/60 col-start-2 text-xs lg:col-start-auto">${esc(NOME_TIPO[s.type] || s.type)}${s.columns ? `: ${esc(s.columns.map((c) => c.label).join(" | "))}` : ""}</span>
+          <input type="text" class="input input-bordered input-sm col-start-2 w-full lg:col-start-auto" data-wi="${i}" value="${esc(s.instructions || "")}" placeholder="Instruções para a IA (opcional)" ${s.usar ? "" : "disabled"}>
+        </div>
+        ${s.usar ? "" : '<div class="text-base-content/60 mt-1 pl-8 text-xs">Fica como está no seu Word.</div>'}
+      </div>`).join("");
+  }
+
+  // Draws a .docx (an own Word with « » where the minutes go) inside `box`. The latest call wins.
+  const previaSeq = new WeakMap();
+  async function renderPreviaDocx(box, baseId, keys) {
+    const seq = (previaSeq.get(box) || 0) + 1;
+    previaSeq.set(box, seq);
+    box.classList.add("previa-word");
+    box.innerHTML = '<div class="flex justify-center py-10"><span class="loading loading-spinner loading-md"></span></div>';
+    try {
+      const res = await authFetch(`/minutes/templates/docx/${baseId}/preview?sections=${encodeURIComponent(keys.join(","))}`);
+      if (res.status === 404) throw new Error("O Word deste modelo não está mais no servidor. Edite o modelo e envie o Word de novo.");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      if (previaSeq.get(box) !== seq) return;
+      box.innerHTML = "";
+      await docx.renderAsync(blob, box, undefined, { className: "docx", inWrapper: true, breakPages: true });
+    } catch (err) {
+      if (previaSeq.get(box) === seq) box.innerHTML = `<p class="text-error p-4 text-sm">${esc(err.message)}</p>`;
+    }
+  }
+  let previaTimer = null;
+  const atualizarPreviaWord = () => {
+    clearTimeout(previaTimer);
+    previaTimer = setTimeout(() => renderPreviaDocx($("word-previa"), rascunho.base_docx, rascunho.secoesWord.filter((s) => s.usar).map((s) => s.key)), 400);
+  };
+
+  // The server explains in English; the person reads it in Portuguese.
+  function erroDoWord(status, detail) {
+    if (status === 413) return "O arquivo passa de 5 MB.";
+    if (/not a \.docx/.test(detail)) return "Envie um arquivo .docx (Word 2007 ou mais novo). Arquivos .doc antigos e PDF não servem.";
+    if (/no section/.test(detail)) return "Não encontrei seções nesse Word. Escreva {{Nome da seção}} sozinho na linha onde cada seção deve entrar (ou na primeira célula da linha de uma tabela) e envie de novo.";
+    if (/could not be opened/.test(detail)) return "Não consegui abrir esse arquivo como Word.";
+    return detail || `HTTP ${status}`;
+  }
+  async function enviarWord(arquivo) {
+    const fd = new FormData();
+    fd.append("file", arquivo);
+    const res = await authFetch("/minutes/templates/docx", { method: "POST", body: fd });
+    const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+    if (!res.ok) throw new Error(erroDoWord(res.status, typeof data?.detail === "string" ? data.detail : describeError(res.status, data)));
+    return data;
+  }
+  // "novo": a new model from the file; "trocar": a new version of the file for the model being edited.
+  function escolherWord(alvo) {
+    const input = $("arquivo-word");
+    input.value = "";
+    input.dataset.alvo = alvo;
+    input.click();
+  }
+  $("arquivo-word").addEventListener("change", async (e) => {
+    const arquivo = e.target.files[0];
+    if (!arquivo) return;
+    const alvo = e.target.dataset.alvo;
+    toast(`Lendo “${arquivo.name}”…`);
+    try {
+      const data = await enviarWord(arquivo);
+      const secoes = data.custom.sections.map((s) => ({ ...s, instructions: "", usar: true }));
+      if (alvo === "trocar" && rascunho?.base_docx) {
+        // Keeps what was chosen for the sections that are still in the new version.
+        const antes = Object.fromEntries(rascunho.secoesWord.map((s) => [s.key, s]));
+        secoes.forEach((s) => { if (antes[s.key]) { s.usar = antes[s.key].usar; s.instructions = antes[s.key].instructions; } });
+        rascunho.base_docx = data.base_docx;
+        rascunho.secoesWord = secoes;
+        renderSecoes();
+        atualizarPreviaWord();
+      } else {
+        abrirEditor({ name: data.custom.name, tone: "", descricao: "", base_docx: data.base_docx, secoesWord: secoes, sections: [] }, null);
+      }
+      toast(`${data.sections.length} ${data.sections.length === 1 ? "seção encontrada" : "seções encontradas"} no seu Word. Confira na prévia.`, "success");
+    } catch (err) {
+      if (alvo === "trocar") $("editor-erro").textContent = err.message; else toast(err.message, "error");
+    }
+  });
+  $("word-trocar").addEventListener("click", () => escolherWord("trocar"));
+
   function setSection(i, field, value) {
     const s = rascunho.sections[i];
     if (field === "title") {
       s.title = value;
+      if (s.en_auto && s.title_en) {
+        s.title_en = "";
+        const en = document.querySelector(`[data-i="${i}"][data-f="title_en"]`);
+        if (en) en.value = "";
+      }
       s.key = chaveDe(value || `secao ${i + 1}`, rascunho.sections.filter((_, j) => j !== i).map((x) => x.key));
+    } else if (field === "title_en") {
+      s.title_en = value;
+      s.en_auto = false; // typed by the person: kept even if the Portuguese changes
     } else if (field === "type") {
       s.type = value;
       if (value === "table" && !s.columns) s.columns = [{ key: "item", label: "Item" }, { key: "detalhe", label: "Detalhe" }];
@@ -589,9 +932,19 @@
     renderSecoes();
     document.querySelector(`[data-nova-coluna="${i}"]`)?.focus();
   }
-  $("secoes").addEventListener("input", (e) => { const t = e.target; if (t.dataset.f && t.dataset.f !== "type") setSection(+t.dataset.i, t.dataset.f, t.value); });
+  $("secoes").addEventListener("input", (e) => {
+    const t = e.target;
+    if (t.dataset.wi !== undefined) rascunho.secoesWord[+t.dataset.wi].instructions = t.value;
+    else if (t.dataset.f && t.dataset.f !== "type") setSection(+t.dataset.i, t.dataset.f, t.value);
+  });
   $("secoes").addEventListener("change", (e) => {
     const t = e.target;
+    if (t.dataset.usar !== undefined) {
+      rascunho.secoesWord[+t.dataset.usar].usar = t.checked;
+      renderSecoesWord();
+      atualizarPreviaWord();
+      return;
+    }
     if (t.dataset.f === "type") setSection(+t.dataset.i, "type", t.value);
     if (t.dataset.novaColuna !== undefined) adicionarColuna(+t.dataset.novaColuna, t.value);
   });
@@ -623,7 +976,7 @@
     rascunho.descricao = t.value;
   }));
   $("m-texto").addEventListener("input", (e) => { rascunho.descricao = e.target.value; });
-  $("m-tom").addEventListener("input", (e) => { rascunho.tone = e.target.value; });
+  $("m-tom").addEventListener("input", (e) => { rascunho.tone = e.target.value; renderEstilos(); });
   $("m-nome").addEventListener("input", (e) => { rascunho.name = e.target.value; });
 
   // "Transformar em seções": POST /minutes/templates/draft (contract 3.7)
@@ -635,7 +988,7 @@
     $("editor-erro").textContent = "";
     try {
       const { custom } = await postJson("/minutes/templates/draft", { description: descricao, name: rascunho.name || undefined, tone: rascunho.tone || undefined });
-      rascunho.sections = custom.sections || [];
+      rascunho.sections = (custom.sections || []).map((s) => ({ ...s, en_auto: true }));
       if (!rascunho.name && custom.name) { rascunho.name = custom.name; $("m-nome").value = custom.name; }
       renderSecoes();
       toast("Seções propostas pela IA. Revise antes de usar.", "success");
@@ -650,24 +1003,67 @@
   const secoesParaApi = (secoes) => secoes.map((s) => ({
     key: s.key, title: s.title, type: s.type,
     instructions: (s.instructions || "").trim() || `O que foi dito sobre ${s.title.toLowerCase()}.`,
-    ...(s.type === "table" ? { columns: s.columns } : {}),
+    ...((s.title_en || "").trim() ? { title_en: s.title_en.trim() } : {}),
+    ...(s.type === "table" ? { columns: s.columns.map(({ key, label, label_en }) => ({ key, label, ...(label_en ? { label_en } : {}) })) } : {}),
   }));
 
-  $("usar-modelo").addEventListener("click", () => {
+  // The minutes show every title in Portuguese and English: what the person typed without English
+  // gets it here, in one call (glossary first, then the AI). Without it, that title shows in Portuguese only.
+  async function traduzirFaltantes(secoes) {
+    const faltando = [];
+    secoes.forEach((s) => {
+      if (!(s.title_en || "").trim()) faltando.push([s, "title_en", s.title]);
+      (s.columns || []).forEach((c) => { if (!(c.label_en || "").trim()) faltando.push([c, "label_en", c.label]); });
+    });
+    if (!faltando.length) return;
+    try {
+      const { translations } = await postJson("/minutes/templates/translate", { texts: faltando.map((f) => f[2]) });
+      faltando.forEach(([alvo, campo], i) => { alvo[campo] = translations[i]; if (campo === "title_en") alvo.en_auto = true; });
+    } catch {
+      toast("Não consegui pôr os títulos em inglês agora: essas seções saem só em português. Dá para escrever o inglês no editor.", "error");
+    }
+  }
+
+  $("usar-modelo").addEventListener("click", async () => {
     const r = rascunho;
-    const secoes = r.sections.filter((s) => s.title.trim());
-    const descricao = (r.descricao || "").trim();
+    const word = !!r.base_docx;
+    const secoes = word ? r.secoesWord.filter((s) => s.usar) : r.sections.filter((s) => s.title.trim());
+    const descricao = word ? "" : (r.descricao || "").trim();
     const salvar = $("salvar-projeto").checked;
+    if (word && !secoes.length) { $("editor-erro").textContent = "Marque pelo menos uma seção para a IA preencher."; return; }
     if (!secoes.length && descricao.length < 10) { $("editor-erro").textContent = "Descreva a ata ou monte pelo menos uma seção."; return; }
     if (salvar && !(r.name || "").trim()) { $("editor-erro").textContent = "Dê um nome ao modelo para salvar no projeto."; $("m-nome").focus(); return; }
+    // The own Word keeps its own titles; the other models get their English before saving.
+    if (!word && secoes.length) {
+      const btn = $("usar-modelo");
+      btn.disabled = true;
+      btn.innerHTML = '<span class="loading loading-spinner loading-xs"></span> Pondo os títulos em inglês…';
+      await traduzirFaltantes(secoes);
+      btn.disabled = false;
+      btn.textContent = "Usar este modelo";
+    }
     // With sections, they are the model and the text stays only as the description; without, the text is the model.
     const novo = { name: (r.name || "").trim() || undefined, tone: (r.tone || "").trim() || undefined, descricao };
     if (secoes.length) novo.sections = secoesParaApi(secoes); else novo.instructions = descricao;
+    // An own Word model also keeps every section found in the file (ticked or not), to edit it later.
+    if (word) Object.assign(novo, { base_docx: r.base_docx, secoesWord: clone(r.secoesWord) });
     if (salvar) {
-      const modelos = modelosDosProjetos(); modelos[projeto.id] = novo; store.set("sgl-modelos-projeto", modelos);
-      modelo = null; escolha = DO_PROJETO;
+      const dados = modelosDoProjeto();
+      const id = editando?.salvo || novoId();
+      const i = dados.modelos.findIndex((m) => m.id === id);
+      if (i >= 0) dados.modelos[i] = { id, ...novo };
+      else if (dados.modelos.length >= LIMITE_MODELOS) { $("editor-erro").textContent = `O projeto já tem ${LIMITE_MODELOS} modelos. Exclua um ou desmarque "Salvar".`; return; }
+      else dados.modelos.push({ id, ...novo });
+      if (!dados.padrao) dados.padrao = id; // the first model of the project becomes its default
+      const falha = salvarModelos(dados);
+      if (falha || !modelosDoProjeto().modelos.some((m) => m.id === id)) {
+        $("editor-erro").textContent = `O navegador não deixou salvar o modelo (${falha?.name || "localStorage indisponível"}: ${falha?.message || "nada foi gravado"}). Verifique se o Chrome permite que localhost guarde dados.`;
+        return;
+      }
+      if (editando?.temp) temporario = null; // the unsaved one became a saved model
+      escolha = id;
     } else {
-      modelo = novo; escolha = PERSONALIZAR;
+      temporario = novo; escolha = TEMP;
     }
     mostrarTela("registrar");
     onModelChange();
@@ -681,22 +1077,6 @@
     $("titulo").value = `${opcaoAtual()?.nome || "Ata"} – ${hoje()}`;
   }
   $("titulo").addEventListener("input", (e) => { tituloEditado = e.target.value.trim() !== ""; });
-
-  // Minutes number: given by the system (the next one in the project), never typed. In the SGL it comes
-  // from its own meetings table; here, from the project's jobs listed on the page.
-  const temNumero = () => (fixedTemplates().find((t) => t.id === escolha)?.header || []).some((f) => f.key === "numero");
-  function proximoNumero() {
-    // Numbered per template: Dell minutes count only Dell meetings, and so on.
-    const doModelo = jobs.filter((j) => j.template === escolha && j.status !== "failed");
-    const usados = doModelo.map((j) => parseInt(j.header?.numero, 10)).filter((n) => !Number.isNaN(n));
-    const n = usados.length ? Math.max(...usados) + 1 : doModelo.length + 1;
-    return String(n).padStart(3, "0");
-  }
-  function renderNumero() {
-    const el = $("numero-ata");
-    el.classList.toggle("hidden", !temNumero());
-    el.innerHTML = `<div class="flex flex-wrap items-center gap-3"><span class="badge badge-primary font-semibold">Ata nº ${proximoNumero()}</span><span class="text-base-content/60 text-xs">numerada automaticamente</span></div>`;
-  }
 
   function renderUltimoLink() {
     const ultimo = ultimosLinks()[projeto.id];
@@ -733,8 +1113,11 @@
   function abrirRegistrar() {
     tituloEditado = false;
     $("link").value = ""; $("outros").value = "";
+    document.querySelector('input[name="idioma"][value="pt"]').checked = true;
     marcados = new Set(presencas()[projeto.id] || projeto.membros);
     previaAberta = false;
+    temporario = null;            // an unsaved model lasts one registration
+    escolha = escolhaInicial();   // the project's default (or its first model)
     mostrarTela("registrar");
     renderMembros();
     renderUltimoLink();
@@ -745,17 +1128,14 @@
   document.querySelectorAll("[data-fechar]").forEach((b) => b.addEventListener("click", () => $("modal-registrar").close()));
 
   // --------------------------------------------------- building a request
-  const limpo = ({ descricao, ...custom }) => custom;
+  const limpo = ({ id, descricao, secoesWord, ...custom }) => custom;
   function modelBlock() {
-    if (escolha === DO_PROJETO) return { template: "custom", custom: limpo(modeloDoProjeto()) };
-    if (escolha === PERSONALIZAR) return { template: "custom", custom: limpo(modelo) };
-    return { template: escolha };
+    const o = opcaoAtual();
+    if (!o) return null;
+    return o.template ? { template: o.template } : { template: "custom", custom: limpo(o.custom) };
   }
   function header() {
-    const h = { projeto: projeto.nome };
-    if (temNumero()) h.numero = proximoNumero();
-    document.querySelectorAll("[data-campo]").forEach((el) => { if (el.value.trim()) h[el.dataset.campo] = el.value.trim(); });
-    return h;
+    return { projeto: projeto.nome }; // date and time come from the recording
   }
 
   $("form").addEventListener("submit", async (e) => {
@@ -765,8 +1145,10 @@
     if (!titulo) return toast("Dê um título para a ata.", "error");
     if (!/teams\.(live|microsoft)\.com/i.test(link)) return toast("Use o link de uma reunião do Microsoft Teams.", "error");
     const block = modelBlock();
+    if (!block) return toast("Escolha um modelo de ata ou crie um em + Novo modelo.", "error");
     const pessoas = participantes();
-    const body = { project_id: projeto.id, header: header(), meeting_url: link, ...block, ...(pessoas.length ? { participants: pessoas } : {}) };
+    const language = document.querySelector('input[name="idioma"]:checked')?.value || "pt";
+    const body = { project_id: projeto.id, header: header(), meeting_url: link, language, ...block, ...(pessoas.length ? { participants: pessoas } : {}) };
     const btn = $("enviar");
     btn.disabled = true;
     try {
@@ -836,7 +1218,7 @@
     let ata = "", acao = "";
     if (j.status === "done") {
       ata = `<span class="badge badge-success badge-sm gap-1">${ICON.check} Pronta</span><div class="text-warning mt-1 text-xs">Rascunho da IA: revise antes de enviar</div>`;
-      acao = `<div class="flex justify-end gap-2"><button class="btn btn-sm btn-primary" data-ver="${esc(j.id)}">${ICON.olho} Ver ata</button><button class="btn btn-sm btn-outline" data-word="${esc(j.id)}">${ICON.baixar} Word</button></div>`;
+      acao = `<div class="flex justify-end gap-2"><button class="btn btn-sm btn-primary" data-ver="${esc(j.id)}">${ICON.olho} Ver ata</button><button class="btn btn-sm btn-outline" data-baixar-menu="${esc(j.id)}" aria-haspopup="menu">${ICON.baixar} Baixar ▾</button></div>`;
     } else if (j.status === "failed") {
       ata = `<span class="badge badge-error badge-soft badge-sm gap-1">${ICON.alerta} Não gerada</span><div class="mt-1 text-xs">${esc(ERRO[j.error?.code] || j.error?.message || "")}</div>`;
       acao = salvo.pedido ? `<div class="flex justify-end"><button class="btn btn-sm btn-outline" data-repetir="${esc(j.id)}">${ICON.repetir} Tentar de novo</button></div>` : "";
@@ -890,7 +1272,6 @@
       return;
     }
     renderLista();
-    renderNumero();
     clearTimeout(timer);
     if (jobs.some((j) => j.status === "queued" || j.status === "running")) timer = setTimeout(loadAtas, 5000);
   }
@@ -905,7 +1286,7 @@
       catch (err) { toast(err.message, "error"); b.disabled = false; }
       setTimeout(loadAtas, 1500);
     }
-    if (b.dataset.word) baixarWord(b.dataset.word);
+    if (b.dataset.baixarMenu) abrirBaixar($("menu-baixar"), b, b.dataset.baixarMenu);
     if (b.dataset.ver) verAta(b.dataset.ver);
     if (b.dataset.repetir) {
       const salvo = reunioesSalvas()[b.dataset.repetir];
@@ -931,13 +1312,57 @@
     return words[id];
   }
 
+  // The PDF is the same .docx converted on the server (LibreOffice), so it looks like the Word file.
+  const pdfs = {};
+  async function pdfDoJob(id) {
+    if (!pdfs[id]) {
+      const res = await authFetch(`/minutes/jobs/${id}/download?format=pdf`);
+      if (res.status === 503) throw new Error("O PDF não está disponível neste servidor (falta o LibreOffice). Baixe o Word.");
+      if (!res.ok) throw new Error(`PDF: HTTP ${res.status}`);
+      pdfs[id] = await res.blob();
+    }
+    return pdfs[id];
+  }
+
+  function salvarArquivo(blob, nome) {
+    const href = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement("a"), { href, download: nome });
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(href);
+  }
   async function baixarWord(id) {
     try {
       const job = jobs.find((j) => j.id === id);
-      const href = URL.createObjectURL(await wordDoJob(id));
-      const a = Object.assign(document.createElement("a"), { href, download: job?.result?.filename || "ata.docx" });
-      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(href);
+      salvarArquivo(await wordDoJob(id), job?.result?.filename || "ata.docx");
     } catch (err) { toast(err.message, "error"); }
+  }
+  // "Baixar ▾": a small menu under the button, Word first (to review and edit), then PDF.
+  function abrirBaixar(menu, botao, id) {
+    menu.innerHTML = `<ul class="menu w-full p-0">
+      <li><button type="button" data-formato="docx"><span class="flex flex-col items-start"><span>Word (.docx)</span><span class="text-base-content/60 text-xs">para revisar e editar</span></span></button></li>
+      <li><button type="button" data-formato="pdf"><span class="flex flex-col items-start"><span>PDF</span><span class="text-base-content/60 text-xs">para enviar ou imprimir</span></span></button></li>
+    </ul>`;
+    menu.onclick = (e) => {
+      const b = e.target.closest("[data-formato]"); if (!b) return;
+      menu.hidePopover();
+      if (b.dataset.formato === "pdf") baixarPdf(id, botao); else baixarWord(id);
+    };
+    if (!menu.matches(":popover-open")) menu.showPopover();
+    // Right edge under the button (the button sits at the right of the row).
+    const r = botao.getBoundingClientRect();
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = `${Math.min(Math.max(8, r.right - w), innerWidth - w - 8)}px`;
+    menu.style.top = `${r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - h - 4) : r.bottom + 4}px`;
+    menu.querySelector("button")?.focus();
+  }
+
+  async function baixarPdf(id, botao) {
+    const antes = botao?.innerHTML;
+    if (botao) { botao.disabled = true; botao.innerHTML = '<span class="loading loading-spinner loading-xs"></span> Gerando PDF…'; }
+    try {
+      const job = jobs.find((j) => j.id === id);
+      salvarArquivo(await pdfDoJob(id), (job?.result?.filename || "ata.docx").replace(/\.docx$/i, "") + ".pdf");
+    } catch (err) { toast(err.message, "error"); }
+    finally { if (botao) { botao.disabled = false; botao.innerHTML = antes; } }
   }
 
   // --------------------------------------------------- minutes viewer
@@ -945,7 +1370,7 @@
   // reads exactly what they download. Editing happens in Word.
   async function verAta(id) {
     $("ata-titulo").textContent = reunioesSalvas()[id]?.titulo || "Ata";
-    $("ata-word").onclick = () => baixarWord(id);
+    $("ata-baixar").onclick = (e) => abrirBaixar($("menu-baixar-ata"), e.currentTarget, id);
     const folha = $("ata-folha");
     folha.innerHTML = '<div class="flex justify-center py-16"><span class="loading loading-spinner loading-md"></span></div>';
     $("modal-ata").showModal();
@@ -962,7 +1387,6 @@
   (async () => {
     try {
       templates = (await api("/minutes/templates")).templates;
-      escolha = modeloDoProjeto() ? DO_PROJETO : (fixedTemplates().find((t) => t.id === "dell") ? "dell" : fixedTemplates()[0]?.id);
     } catch (err) {
       $("gravai-off").classList.remove("hidden");
       $("abrir-registrar").disabled = true;
