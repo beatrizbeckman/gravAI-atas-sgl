@@ -1,18 +1,44 @@
-MODELO ?= large-v3-turbo
+COMPOSE = docker compose --env-file .env -f docker/docker-compose-whisper.yaml
 
-exec-playright:
+.PHONY: install browser run-api test lint format check up rebuild restart logs down
+
+# --- local development ---
+
+install:            ## venv + dependencies from uv.lock (dev tools included)
 	uv sync
-	uv run playwright install-deps
-	uv run playwright install
 
-run-api:
+browser:            ## Chromium for the recording bot (install-deps is Linux only)
+	uv run playwright install chromium
+	-uv run playwright install-deps chromium
+
+run-api:            ## API with auto reload on http://localhost:8000
 	uv run fastapi dev gravai/api/app.py
 
-download-model:
-	@cd ../whisper.cpp && sh ./models/download-ggml-model.sh ${MODELO}
+test:
+	uv run pytest -q
 
-build-whisper:
-	@cd ../whisper.cpp && cmake -B build && cmake --build build -j --config Release
+lint:
+	uv run ruff check .
 
-exec-whisper:
-	@cd ../whisper.cpp && ./build/bin/whisper-server -m models/ggml-$(MODELO).bin --host 0.0.0.0 --language pt
+format:
+	uv run ruff format .
+
+check: lint test    ## what has to pass before a merge
+	uv run ruff format --check .
+
+# --- Docker (server) ---
+
+up:                 ## start app + whisper
+	$(COMPOSE) up -d
+
+rebuild:            ## after a code change
+	$(COMPOSE) up -d --build app
+
+restart:            ## after a .env change
+	$(COMPOSE) restart app
+
+logs:
+	docker logs -f --tail 50 gravai-app
+
+down:
+	$(COMPOSE) down

@@ -44,6 +44,8 @@ LLMS.md
 CONTEXTO_TCC.md
 ADD_TCC.md
 docs/INTEGRACAO_SGL.md
+# Every .md of the repo packed out of git on 02/12/2026 (restore with: unzip notas_md_*.zip)
+*.zip
 # dataset build caches (translation chunks, raw downloads)
 datasets/raw/
 datasets/reunioes/*/traducao_cache.json
