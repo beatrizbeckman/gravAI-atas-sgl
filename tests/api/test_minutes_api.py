@@ -616,3 +616,127 @@ def test_minutes_report_their_cost_when_a_price_is_set(client, runtime, dell_bod
     job_id = client.post("/minutes/from-transcript", json=dell_body).json()["id"]
     usage = runtime.worker.run(job_id).result.llm_usage
     assert usage["cost_usd"] == 0.012 and usage["cost_per_meeting_hour_usd"] > 0
+
+
+# ------------------------------------------------------ participants edit
+
+
+def _recording_job(runtime, stage="recording"):
+    job = runtime.store.create(
+        "record_and_generate", "daily", {"projeto": "X"}, {"meeting_url": "https://teams.live.com/meet/1"}
+    )
+    return runtime.store.update(job.id, status="running", stage=stage)
+
+
+def test_participants_change_while_the_meeting_is_recorded(client, runtime):
+    job = _recording_job(runtime)
+    people = [{"name": "Maxwell Guimarães", "institution": "UFCG"}, "Ariel"]
+
+    response = client.put(f"/minutes/jobs/{job.id}/participants", json={"participants": people})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["id"], body["status"], body["stage"]) == (job.id, "running", "recording")
+    assert body["participants"] == [
+        {"name": "Maxwell Guimarães", "institution": "UFCG"},
+        {"name": "Ariel", "institution": None},
+    ]
+    params = runtime.store.get(job.id).params
+    assert params["meeting_url"] == "https://teams.live.com/meet/1"  # the rest of the params is kept
+    assert params["participants"] == ["Maxwell Guimarães", "Ariel"]
+    assert params["institutions"] == {"Maxwell Guimarães": "UFCG"}
+
+
+def test_participants_edit_replaces_the_whole_list_and_empty_means_the_speakers(client, runtime):
+    job = _recording_job(runtime, stage="joining")
+    url = f"/minutes/jobs/{job.id}/participants"
+    client.put(url, json={"participants": [{"name": "Ana", "institution": "UFCG"}, "Bia"]})
+
+    client.put(url, json={"participants": ["Carla"]})
+    params = runtime.store.get(job.id).params
+    assert params["participants"] == ["Carla"] and "institutions" not in params
+
+    assert client.put(url, json={"participants": []}).json()["participants"] == []
+    assert "participants" not in runtime.store.get(job.id).params
+
+
+@pytest.mark.parametrize(
+    ("status", "stage", "editable"),
+    [
+        ("queued", None, True),
+        ("running", "joining", True),
+        ("running", "recording", True),
+        ("running", "waiting", True),
+        ("failed", None, True),
+        ("running", "transcribing", False),
+        ("running", "generating", False),
+        ("running", "rendering", False),
+        ("done", None, False),
+    ],
+)
+def test_participants_can_change_until_the_minutes_start_being_generated(client, runtime, status, stage, editable):
+    job = runtime.store.create(
+        "record_and_generate", "daily", {"projeto": "X"}, {"meeting_url": "https://teams.live.com/meet/1"}
+    )
+    runtime.store.update(job.id, status=status, stage=stage)
+    response = client.put(f"/minutes/jobs/{job.id}/participants", json={"participants": ["Ana"]})
+    assert response.status_code == (200 if editable else 409), response.text
+    if not editable:
+        assert "participants" not in runtime.store.get(job.id).params
+
+
+def test_participants_edit_refused_once_the_recorded_job_is_being_processed(client, runtime, tmp_path):
+    # running with no stage: the instant the bot starts joining (editable) or the processing lane
+    # starting the transcription of what was recorded (not editable).
+    joining = _recording_job(runtime, stage=None)
+    assert client.put(f"/minutes/jobs/{joining.id}/participants", json={"participants": ["Ana"]}).status_code == 200
+
+    recorded = runtime.store.create(
+        "record_and_generate", "daily", {"projeto": "X"}, {"meeting_url": "u", "tracks_dir": str(tmp_path)}
+    )
+    runtime.store.update(recorded.id, status="running", stage=None)
+    assert client.put(f"/minutes/jobs/{recorded.id}/participants", json={"participants": ["Ana"]}).status_code == 409
+
+
+def test_participants_edit_errors(client, runtime):
+    assert client.put("/minutes/jobs/nope/participants", json={"participants": ["Ana"]}).status_code == 404
+    job = _recording_job(runtime)
+    url = f"/minutes/jobs/{job.id}/participants"
+    assert client.put(url, json={}).status_code == 422
+    assert client.put(url, json={"participants": [{"name": ""}]}).status_code == 422
+    assert client.put(url, json={"participants": ["x"] * 101}).status_code == 422
+
+
+def test_participants_edited_during_the_recording_reach_the_minutes(client, runtime, tmp_path, monkeypatch):
+    """The recording ends after the edit: the worker must not write back the params it read when it began."""
+    folder = tmp_path / "rec_tracks"
+    write_recording(folder, {"Ana": [seg(0.0, 2.0, "Fala da Ana.")], "Bia": [seg(2.0, 4.0, "Fala da Bia.")]})
+
+    def record(job, progress):
+        progress("recording")
+        edited = client.put(
+            f"/minutes/jobs/{job.id}/participants",
+            json={"participants": [{"name": "Ana Lima", "institution": "UFCG"}, "Bia", "Carla"]},
+        )
+        assert edited.status_code == 200, edited.text
+        from gravai.jobs.worker import Prepared
+
+        return Prepared(params={"tracks_dir": str(folder)}, header={"projeto": "X", "data": "01/10/2026"})
+
+    monkeypatch.setitem(runtime.worker.preparers, "record_and_generate", record)
+    monkeypatch.setattr("gravai.jobs.executors._transcribe", lambda tracks_dir, language=None: None)
+    job = client.post(
+        "/minutes/record-and-generate",
+        json={
+            "template": "daily",
+            "header": {"projeto": "X"},
+            "meeting_url": "https://teams.live.com/meet/1",
+            "participants": ["Ana"],
+        },
+    ).json()
+
+    done = runtime.worker.run(job["id"])
+
+    assert done.status == "done", done.error
+    assert done.params["tracks_dir"] == str(folder)
+    assert done.result.participants == ["Ana Lima", "Bia", "Carla"]

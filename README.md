@@ -210,6 +210,7 @@ Todas as rotas exigem `X-API-Key` quando `API_KEY` está definida. Os esquemas c
 | `GET /minutes/jobs/{id}` | Situação e etapa de um job |
 | `POST /minutes/jobs/{id}/stop` | Faz o bot sair e segue para a ata |
 | `POST /minutes/jobs/{id}/retry` | Tenta de novo um job que falhou |
+| `PUT /minutes/jobs/{id}/participants` | Troca a lista de participantes até a ata começar a ser gerada |
 | `GET /minutes/jobs/{id}/result` | Ata em JSON, uso de tokens e custo |
 | `GET /minutes/jobs/{id}/download` | Ata em `.docx` (ou PDF com `?format=pdf`) |
 | `GET/PUT/DELETE /minutes/settings/llm` | LLM escolhido por tela (exige `X-Admin-Key`) |

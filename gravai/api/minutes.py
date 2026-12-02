@@ -47,6 +47,22 @@ class Participant(BaseModel):
     institution: str | None = Field(default=None, max_length=120)
 
 
+def participant_params(participants: list[str | Participant] | None) -> dict:
+    """
+    The job params for a participant list: `participants` (names) and `institutions`
+    (name -> institution, only who has one). Empty dict for no participants, so the
+    minutes fall back to the speakers of the transcript.
+    """
+    if not participants:
+        return {}
+    people = [p if isinstance(p, Participant) else Participant(name=p) for p in participants]
+    params: dict = {"participants": [p.name for p in people]}
+    institutions = {p.name: p.institution.strip() for p in people if p.institution and p.institution.strip()}
+    if institutions:
+        params["institutions"] = institutions
+    return params
+
+
 class MinutesRequest(BaseModel):
     """The block shared by the three POST endpoints (contract section 3)."""
 
@@ -77,13 +93,7 @@ class MinutesRequest(BaseModel):
         return set()
 
     def job_params(self) -> dict:
-        params: dict = {}
-        if self.participants:
-            people = [p if isinstance(p, Participant) else Participant(name=p) for p in self.participants]
-            params["participants"] = [p.name for p in people]
-            institutions = {p.name: p.institution.strip() for p in people if p.institution and p.institution.strip()}
-            if institutions:
-                params["institutions"] = institutions
+        params: dict = participant_params(self.participants)
         if self.custom is not None:
             params["custom"] = self.custom.model_dump(exclude_none=True)
         if self.callback_url is not None:
@@ -330,6 +340,57 @@ def stop_recording(job_id: str, request: Request) -> dict:
             status_code=409, detail="the bot is still starting the recording; try again in a few seconds"
         )
     return job.public()
+
+
+class ParticipantsRequest(BaseModel):
+    """Who is in the meeting, as in the POST bodies. An empty list = the speakers of the transcript."""
+
+    participants: list[str | Participant] = Field(max_length=100)
+
+
+def _participants_editable(job) -> bool:
+    """
+    The participants are read when the minutes start being generated, so they can change
+    until then: while the job waits, the bot joins or records, the recording waits for
+    whisper, and on a failed job (they apply when it is retried).
+    """
+    if job.status in ("queued", "failed"):
+        return True
+    if job.status != "running":
+        return False
+    if job.stage in ("joining", "recording", "waiting"):
+        return True
+    # The instant between "running" and the first stage of the recording; once recorded, a
+    # running job with no stage is the processing lane starting the transcription.
+    return job.stage is None and job.kind == "record_and_generate" and "tracks_dir" not in job.params
+
+
+@router.put("/jobs/{job_id}/participants")
+def update_participants(job_id: str, body: ParticipantsRequest, request: Request) -> dict:
+    """
+    Changes who is in the meeting while it happens (someone joined late, someone left the
+    list by mistake). Replaces the whole list; the minutes use it when they are generated.
+    """
+    store = _jobs(request).store
+    _get_job(request, job_id)
+
+    def replace(job) -> dict:
+        if not _participants_editable(job):
+            raise HTTPException(
+                status_code=409,
+                detail=f"the minutes are already being generated (status {job.status}, stage {job.stage}); "
+                "the participants can no longer change",
+            )
+        kept = {k: v for k, v in job.params.items() if k not in ("participants", "institutions")}
+        return {"params": {**kept, **participant_params(body.participants)}}
+
+    job = store.update_with(job_id, replace)
+    return {**job.public(), "participants": _participants_of(job)}
+
+
+def _participants_of(job) -> list[dict]:
+    institutions = job.params.get("institutions") or {}
+    return [{"name": n, "institution": institutions.get(n)} for n in job.params.get("participants") or []]
 
 
 # Failures where running the job again cannot help: nothing was recorded to process.

@@ -11,6 +11,7 @@ import os
 import sqlite3
 import threading
 import uuid
+from collections.abc import Callable
 
 from gravai.jobs.models import STATUSES, Job, utcnow
 
@@ -109,6 +110,19 @@ class JobStore:
             if cursor.rowcount == 0:
                 raise KeyError(job_id)
         return self.get(job_id)
+
+    def update_with(self, job_id: str, change: Callable[[Job], dict]) -> Job:
+        """
+        Reads the job and writes change(job) as one step: no other write lands in between.
+        For updates computed from the current state (merging params), where reading then
+        calling update() could overwrite what another thread wrote meanwhile. change may
+        raise to refuse the update; nothing is written then.
+        """
+        with self._lock:
+            job = self.get(job_id)
+            if job is None:
+                raise KeyError(job_id)
+            return self.update(job_id, **change(job))
 
     def recover_on_startup(self) -> list[str]:
         """

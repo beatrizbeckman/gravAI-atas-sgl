@@ -158,8 +158,15 @@ class JobWorker:
             prepared = self.preparers[job.kind](job, self._progress(job_id))
         except Exception as exc:
             return self._finish(job, self._failure(job_id, exc))
-        return self.store.update(
-            job_id, stage="waiting", params={**job.params, **prepared.params}, header=prepared.header or job.header
+        # Merged into the params as they are now, not as they were when the recording began:
+        # the participants may have been edited during the meeting (PUT /minutes/jobs/{id}/participants).
+        return self.store.update_with(
+            job_id,
+            lambda current: {
+                "stage": "waiting",
+                "params": {**current.params, **prepared.params},
+                "header": prepared.header or current.header,
+            },
         )
 
     def run(self, job_id: str) -> Job | None:
