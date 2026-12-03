@@ -1,304 +1,304 @@
-# GravAI · Atas de reunião geradas automaticamente
+# GravAI · Automatically generated meeting minutes
 
-O GravAI entra numa reunião do Microsoft Teams como participante, grava o áudio de cada pessoa, transcreve com o Whisper e usa um modelo de linguagem (LLM) para escrever a **ata da reunião** em Word (`.docx`) ou PDF, seguindo o modelo de ata escolhido.
+GravAI joins a Microsoft Teams meeting as a participant, records each person's audio, transcribes it with Whisper and uses a large language model (LLM) to write the **meeting minutes** as a Word (`.docx`) or PDF document, following the chosen minutes template.
 
-Este repositório é a **Parte 1 do Trabalho de Conclusão de Curso** (Ciência da Computação, UFCG, Laboratório LaCInA): a geração de atas sobre o GravAI e a integração com o **SGL**, o sistema de gestão de projetos do laboratório. No SGL, a aba **Reuniões** de cada projeto envia o bot para a reunião e mostra as atas quando ficam prontas.
+This repository is **Part 1 of an undergraduate thesis (TCC)** (Computer Science, UFCG, LaCInA Laboratory): minutes generation on top of GravAI and integration with **SGL**, the laboratory's project management system. In SGL, each project's **Reuniões** (Meetings) tab sends the bot to the meeting and shows the minutes once they are ready.
 
 ---
 
-## Sumário
+## Contents
 
-1. [O problema](#1-o-problema)
-2. [O que o sistema faz](#2-o-que-o-sistema-faz)
-3. [Como funciona](#3-como-funciona)
-4. [Organização do repositório](#4-organização-do-repositório)
-5. [Como executar](#5-como-executar)
-6. [Configuração](#6-configuração)
+1. [The problem](#1-the-problem)
+2. [What the system does](#2-what-the-system-does)
+3. [How it works](#3-how-it-works)
+4. [Repository layout](#4-repository-layout)
+5. [Running it](#5-running-it)
+6. [Configuration](#6-configuration)
 7. [API](#7-api)
-8. [Modelos de ata](#8-modelos-de-ata)
-9. [Integração com o SGL](#9-integração-com-o-sgl)
-10. [Testes e qualidade de código](#10-testes-e-qualidade-de-código)
-11. [Experimentos e avaliação](#11-experimentos-e-avaliação)
-12. [Limitações conhecidas](#12-limitações-conhecidas)
-13. [Trabalhos futuros](#13-trabalhos-futuros)
-14. [Autoria e licença](#14-autoria-e-licença)
+8. [Minutes templates](#8-minutes-templates)
+9. [SGL integration](#9-sgl-integration)
+10. [Tests and code quality](#10-tests-and-code-quality)
+11. [Experiments and evaluation](#11-experiments-and-evaluation)
+12. [Known limitations](#12-known-limitations)
+13. [Future work](#13-future-work)
+14. [Authorship and license](#14-authorship-and-license)
 
 ---
 
-## 1. O problema
+## 1. The problem
 
-Escrever a ata é uma tarefa manual, demorada e, muitas vezes, adiada: alguém precisa anotar durante a reunião ou ouvir a gravação depois. No laboratório, as reuniões de projeto (com empresas parceiras, com professores e as dailies) seguem modelos de ata diferentes, e cada uma precisa registrar decisões, tarefas com responsável e prazo e a próxima reunião.
+Writing minutes is a manual, time-consuming and often postponed task: someone has to take notes during the meeting or listen to the recording afterwards. In the lab, project meetings (with partner companies, with professors, and dailies) follow different minutes templates, and each one has to record decisions, tasks with an owner and a deadline, and the next meeting.
 
-A proposta é automatizar esse caminho, do link da reunião até o documento pronto para revisar, mantendo a gravação e a transcrição no servidor do próprio laboratório.
+The goal is to automate that path, from the meeting link to a document ready for review, while keeping the recording and the transcript on the lab's own server.
 
-## 2. O que o sistema faz
+## 2. What the system does
 
-- **Bot de gravação para o Teams.** Entra pelo link da reunião, espera ser admitido do lobby e grava o áudio separado por participante. Sai sozinho quando a reunião termina, quando fica sozinho na chamada ou quando alguém pede para parar.
-- **Transcrição** de cada participante com o Whisper (`whisper.cpp`), já com o nome de quem falou.
-- **Ata com LLM**, em três modelos do laboratório (empresa, professores, daily) ou num **modelo personalizado**:
-  - descrito em texto livre ("quero as decisões e as tarefas com responsável e prazo");
-  - montado seção por seção;
-  - ou a partir de um **Word da própria pessoa**, que é preenchido mantendo a formatação original.
-- **Documento final** em `.docx` e PDF, com os títulos em português e inglês.
-- **Reuniões longas.** A transcrição é dividida em partes, cada parte vira uma ata parcial e as parciais são consolidadas.
-- **Várias reuniões ao mesmo tempo**: até `MAX_CONCURRENT_RECORDINGS` gravações em paralelo, com transcrição e geração uma de cada vez.
-- **API HTTP assíncrona.** O cliente cria um trabalho (*job*), acompanha a etapa e baixa o resultado, com aviso de conclusão por *webhook* opcional.
-- **Troca do LLM sem reiniciar.** Um administrador escolhe provedor, modelo, chave e preço por uma rota protegida. Cada ata registra os tokens usados e o custo estimado.
-- **Páginas de demonstração** servidas pela própria API: `/demo` (gerar ata a partir de uma transcrição) e `/demo/sgl` (a aba Reuniões do SGL).
+- **Recording bot for Teams.** Joins through the meeting link, waits to be admitted from the lobby and records audio separated by participant. Leaves on its own when the meeting ends, when it is left alone in the call, or when someone asks it to stop.
+- **Transcription** of each participant with Whisper (`whisper.cpp`), already labeled with the speaker's name.
+- **LLM-written minutes**, in three lab templates (company, professors, daily) or in a **custom template**:
+  - described in free text ("I want the decisions and the tasks with owner and deadline");
+  - built section by section;
+  - or from the person's **own Word file**, which is filled in while keeping its original formatting.
+- **Final document** in `.docx` and PDF, with headings in Portuguese and English.
+- **Long meetings.** The transcript is split into chunks, each chunk becomes partial minutes, and the partials are consolidated.
+- **Several meetings at once**: up to `MAX_CONCURRENT_RECORDINGS` recordings in parallel, with transcription and generation one at a time.
+- **Asynchronous HTTP API.** The client creates a *job*, follows its stage and downloads the result, with an optional completion *webhook*.
+- **Switching the LLM without restarting.** An administrator chooses provider, model, key and price through a protected route. Each set of minutes records the tokens used and the estimated cost.
+- **Demo pages** served by the API itself: `/demo` (generate minutes from a transcript) and `/demo/sgl` (SGL's Reuniões tab).
 
-## 3. Como funciona
+## 3. How it works
 
 ```
- link do Teams
+ Teams link
       │
       ▼
- gravai/recording/        bot (Chromium sem interface) entra na reunião e grava
-      │                   áudio da chamada + linha do tempo de quem está falando
+ gravai/recording/        bot (headless Chromium) joins the meeting and records
+      │                   the call audio + a timeline of who is speaking
       ▼
- gravai/slicing/          recorta um .wav por participante
+ gravai/slicing/          cuts one .wav per participant
       │
       ▼
- gravai/transcription/    Whisper transcreve cada participante
+ gravai/transcription/    Whisper transcribes each participant
       │
       ▼
- gravai/minutes/          junta as falas em ordem → prompt → LLM → valida o JSON
-      │                   → consolida as partes → .docx / PDF
+ gravai/minutes/          merges the utterances in order → prompt → LLM → validates the JSON
+      │                   → consolidates the chunks → .docx / PDF
       ▼
- ata_<modelo>_<data>_<projeto>.docx
+ ata_<template>_<date>_<project>.docx
 
- gravai/jobs/   executa tudo isso em segundo plano (fila em SQLite)
- gravai/api/    expõe a fila por HTTP: POST cria o job, GET acompanha e baixa
+ gravai/jobs/   runs all of this in the background (SQLite queue)
+ gravai/api/    exposes the queue over HTTP: POST creates the job, GET follows and downloads it
 ```
 
-Pontos principais do desenho:
+Key design points:
 
-- **Três portas de entrada.** Quem já tem a transcrição não precisa gravar (`from-transcript`). Quem já gravou não precisa gravar de novo (`from-recording`). A aba do SGL usa o fluxo completo (`record-and-generate`).
-- **O modelo de ata é um arquivo JSON, não código.** O mesmo JSON define o prompt enviado ao LLM e o layout do Word. Criar ou ajustar um modelo não exige mexer em Python.
-- **O LLM só escreve o conteúdo.** Data, horário, projeto e participantes vêm da requisição e da gravação, nunca do modelo, para ele não inventar esses dados. A numeração de decisões e ações (D1, A1…) também é feita pelo código.
-- **Resposta validada.** O LLM responde em JSON e o sistema confere o formato e as seções obrigatórias. Quando a resposta vem inválida, ele pede de novo explicando o erro. O código também corrige erros recorrentes, como nomes incompletos e decisões repetidas no plano de ação.
-- **Provedor de LLM intercambiável.** Qualquer API no formato da OpenAI (Groq, OpenAI, Gemini, DeepInfra, OpenRouter), Ollama local ou `fake`, que gera texto de exemplo para rodar tudo sem LLM.
-- **Trabalho assíncrono e persistente.** Gravar leva a reunião inteira, então nenhuma requisição fica aberta esperando. Os jobs ficam em SQLite e sobrevivem a reinícios da API.
+- **Three entry points.** Whoever already has the transcript does not need to record (`from-transcript`). Whoever already recorded does not need to record again (`from-recording`). The SGL tab uses the full flow (`record-and-generate`).
+- **A minutes template is a JSON file, not code.** The same JSON defines the prompt sent to the LLM and the Word layout. Creating or adjusting a template requires no Python changes.
+- **The LLM only writes the content.** Date, time, project and participants come from the request and the recording, never from the model, so it cannot make them up. Numbering of decisions and actions (D1, A1…) is also done by the code.
+- **Validated output.** The LLM answers in JSON and the system checks the format and the required sections. When the answer is invalid, it asks again, explaining the error. The code also fixes recurring mistakes, such as incomplete names and decisions repeated in the action plan.
+- **Interchangeable LLM provider.** Any OpenAI-compatible API (Groq, OpenAI, Gemini, DeepInfra, OpenRouter), local Ollama, or `fake`, which produces sample text so everything runs without an LLM.
+- **Asynchronous, persistent work.** Recording takes the whole meeting, so no request stays open waiting. Jobs are stored in SQLite and survive API restarts.
 
-Etapas que um job percorre: `recording` → `waiting` → `transcribing` → `normalizing` → `generating` → `rendering` → `done` (ou `failed`, com um código de erro).
+Stages a job goes through: `recording` → `waiting` → `transcribing` → `normalizing` → `generating` → `rendering` → `done` (or `failed`, with an error code).
 
-## 4. Organização do repositório
+## 4. Repository layout
 
-| Caminho | Conteúdo |
+| Path | Contents |
 |---|---|
-| `gravai/recording/` | Bot do Teams (Playwright), captura de áudio por WebSocket e detecção de quem fala |
-| `gravai/slicing/` | Recorte do áudio por participante |
-| `gravai/transcription/` | Cliente do servidor Whisper |
-| `gravai/minutes/` | Geração da ata: modelos, prompt, LLM, validação, Word e PDF |
-| `gravai/minutes/templates/` | Modelos de ata em JSON (`dell`, `professores`, `daily`, `custom`) |
-| `gravai/jobs/` | Fila de trabalhos em SQLite, *worker* e executores de cada tipo de job |
-| `gravai/api/` | Aplicação FastAPI, rotas `/minutes/*`, chave de acesso e páginas de demonstração (`static/`) |
-| `gravai/legacy/` | Código do GravAI original que não faz parte da ata (análise de debates) |
-| `gravai/config.py` | Leitura das variáveis de ambiente |
-| `datasets/` | Reuniões usadas em testes e experimentos (AMI traduzidas para pt-BR e reuniões reais do laboratório) |
-| `experiments/` | Script de comparação de modelos de LLM e tabela de preços |
-| `tests/` | Testes automatizados (pytest) |
-| `docker/` | Imagens e arquivos do Docker Compose (API + Whisper) |
+| `gravai/recording/` | Teams bot (Playwright), WebSocket audio capture and active-speaker detection |
+| `gravai/slicing/` | Per-participant audio slicing |
+| `gravai/transcription/` | Whisper server client |
+| `gravai/minutes/` | Minutes generation: templates, prompt, LLM, validation, Word and PDF |
+| `gravai/minutes/templates/` | Minutes templates in JSON (`dell`, `professores`, `daily`, `custom`) |
+| `gravai/jobs/` | SQLite job queue, *worker* and executors for each job type |
+| `gravai/api/` | FastAPI application, `/minutes/*` routes, access key and demo pages (`static/`) |
+| `gravai/legacy/` | Code from the original GravAI that is not part of the minutes (debate analysis) |
+| `gravai/config.py` | Environment variable loading |
+| `datasets/` | Meetings used in tests and experiments (AMI meetings translated to pt-BR and real lab meetings) |
+| `experiments/` | LLM comparison script and price table |
+| `tests/` | Automated tests (pytest) |
+| `docker/` | Docker images and Compose files (API + Whisper) |
 
-## 5. Como executar
+## 5. Running it
 
-### 5.1 Requisitos
+### 5.1 Requirements
 
-- [Git](https://git-scm.com/downloads) e [uv](https://docs.astral.sh/uv/). O uv instala o Python 3.12 sozinho.
-- Para gravar reuniões: [Docker](https://www.docker.com/) (para o Whisper) e o Chromium do Playwright.
-- Para atas reais: uma chave de um provedor de LLM. A chave gratuita da [Groq](https://console.groq.com/keys) funciona com a configuração padrão.
+- [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/). uv installs Python 3.12 by itself.
+- To record meetings: [Docker](https://www.docker.com/) (for Whisper) and Playwright's Chromium.
+- For real minutes: an API key from an LLM provider. The free [Groq](https://console.groq.com/keys) key works with the default configuration.
 
 ```bash
 winget install astral-sh.uv                        # Windows
 curl -LsSf https://astral.sh/uv/install.sh | sh    # Linux / macOS
 ```
 
-### 5.2 Instalação
+### 5.2 Installation
 
 ```bash
 git clone https://github.com/beatrizbeckman/gravAI-atas-sgl.git
 cd gravAI-atas-sgl
 cp .env.example .env          # PowerShell: Copy-Item .env.example .env
-uv sync                       # cria .venv a partir do uv.lock
+uv sync                       # creates .venv from uv.lock
 ```
 
-No `.env`, escolha o LLM:
+In `.env`, choose the LLM:
 
-- `LLM_PROVIDER=fake` não usa nenhum LLM; a ata sai com texto de exemplo. Basta para ver o fluxo inteiro.
-- `LLM_PROVIDER=openai_compatible` com `LLM_API_KEY` preenchida gera atas reais.
+- `LLM_PROVIDER=fake` uses no LLM; the minutes come out with sample text. Enough to see the whole flow.
+- `LLM_PROVIDER=openai_compatible` with `LLM_API_KEY` set generates real minutes.
 
-### 5.3 Ata a partir de uma transcrição (sem Teams e sem Whisper)
+### 5.3 Minutes from a transcript (no Teams, no Whisper)
 
 ```bash
-uv run fastapi dev gravai/api/app.py       # ou: make run-api
+uv run fastapi dev gravai/api/app.py       # or: make run-api
 ```
 
-Abra <http://localhost:8000/demo>:
+Open <http://localhost:8000/demo>:
 
-1. Escolha o modelo de ata.
-2. Preencha o cabeçalho.
-3. Clique num dos exemplos do dataset ou cole uma transcrição (`[00:12] Ana: Bom dia, vamos começar.`).
-4. Clique em **Gerar ata** e acompanhe o progresso.
-5. Baixe o Word ou o PDF.
+1. Choose the minutes template.
+2. Fill in the header.
+3. Click one of the dataset examples or paste a transcript (`[00:12] Ana: Bom dia, vamos começar.`).
+4. Click **Gerar ata** (Generate minutes) and follow the progress.
+5. Download the Word file or the PDF.
 
-A documentação interativa das rotas fica em <http://localhost:8000/docs>.
+Interactive route documentation is at <http://localhost:8000/docs>.
 
-> No Windows, se aparecer `UnicodeEncodeError: 'charmap'`, rode `$env:PYTHONUTF8 = "1"` no mesmo terminal e inicie de novo.
+> On Windows, if you see `UnicodeEncodeError: 'charmap'`, run `$env:PYTHONUTF8 = "1"` in the same terminal and start again.
 
-### 5.4 Gravando uma reunião do Teams
+### 5.4 Recording a Teams meeting
 
-1. Instale o Chromium do bot (uma vez):
+1. Install the bot's Chromium (once):
    ```bash
    uv run playwright install chromium
-   uv run playwright install-deps chromium     # só no Linux
+   uv run playwright install-deps chromium     # Linux only
    ```
-2. Suba o Whisper em Docker. O primeiro build baixa o modelo e demora.
+2. Start Whisper in Docker. The first build downloads the model and takes a while.
    ```bash
    docker compose --env-file .env -f docker/docker-compose-whisper.yaml up -d --build whisper
    ```
-   Num notebook, use `WHISPER_MODEL=large-v3-turbo`, que gasta cerca de metade da memória do `large-v3`, e reserve pelo menos 5 GB de RAM para o Docker.
-3. Inicie a API (seção 5.3) e abra <http://localhost:8000/demo/sgl>.
-4. Clique em **Registrar reunião**, escolha o modelo, cole o link do Teams e marque os participantes.
-5. Admita o **GravAI Bot** no lobby do Teams. Ele leva cerca de 40 s para pedir entrada.
-6. Ao final, clique em **Encerrar**, ou encerre a reunião no Teams. A linha passa por *transcrevendo → escrevendo a ata → montando o Word* e chega em **Pronta**.
+   On a laptop, use `WHISPER_MODEL=large-v3-turbo`, which uses about half the memory of `large-v3`, and give Docker at least 5 GB of RAM.
+3. Start the API (section 5.3) and open <http://localhost:8000/demo/sgl>.
+4. Click **Registrar reunião** (Register meeting), choose the template, paste the Teams link and select the participants.
+5. Admit **GravAI Bot** from the Teams lobby. It takes about 40 s to ask to join.
+6. At the end, click **Encerrar** (End), or end the meeting in Teams. The row goes through *transcribing → writing the minutes → building the Word file* and reaches **Pronta** (Ready).
 
-### 5.5 Servidor (tudo em Docker)
+### 5.5 Server (everything in Docker)
 
-Com `WHISPER_HOST=whisper` no `.env`:
+With `WHISPER_HOST=whisper` in `.env`:
 
 ```bash
-make up          # sobe API (porta 8000) e Whisper
-make logs        # espere "Application startup complete"
-make rebuild     # depois de atualizar o código (git pull)
-make restart     # depois de mudar o .env (ele só é lido na inicialização)
+make up          # starts the API (port 8000) and Whisper
+make logs        # wait for "Application startup complete"
+make rebuild     # after updating the code (git pull)
+make restart     # after changing .env (it is only read at startup)
 ```
 
-Os contêineres usam `restart: unless-stopped` e voltam sozinhos quando o Docker reinicia. Gravações, transcrições, atas e o banco dos jobs ficam em `tmp/`, que é montado no host.
+The containers use `restart: unless-stopped` and come back on their own when Docker restarts. Recordings, transcripts, minutes and the job database live in `tmp/`, which is mounted on the host.
 
-## 6. Configuração
+## 6. Configuration
 
-Todas as variáveis estão comentadas em [.env.example](.env.example). As principais:
+All variables are documented in [.env.example](.env.example). The main ones:
 
-| Variável | Para que serve |
+| Variable | Purpose |
 |---|---|
-| `LLM_PROVIDER` | `openai_compatible`, `ollama`, `groq` ou `fake` |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | Provedor e modelo do LLM (padrão: Groq, `openai/gpt-oss-120b`) |
-| `LLM_MAX_CHARS` | Caracteres de transcrição por pedido ao LLM. 12000 cabe no plano gratuito da Groq |
-| `API_KEY` | Chave que os clientes mandam no cabeçalho `X-API-Key`. **Obrigatória em servidor acessível pela rede** |
-| `ADMIN_API_KEY` | Chave das rotas de troca do LLM (cabeçalho `X-Admin-Key`) |
-| `WHISPER_HOST`, `WHISPER_PORT`, `WHISPER_MODEL`, `WHISPER_LANGUAGE` | Servidor e modelo do Whisper |
-| `MAX_CONCURRENT_RECORDINGS` | Gravações simultâneas (cerca de 0,5 GB de RAM cada) |
-| `LEAVE_WHEN_ALONE_SECONDS`, `LOBBY_TIMEOUT_SECONDS`, `MAX_RECORDING_SECONDS` | Quando o bot desiste ou sai da reunião |
-| `TIMEZONE` | Fuso da data e do horário escritos na ata (o contêiner roda em UTC) |
+| `LLM_PROVIDER` | `openai_compatible`, `ollama`, `groq` or `fake` |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | LLM provider and model (default: Groq, `openai/gpt-oss-120b`) |
+| `LLM_MAX_CHARS` | Transcript characters per LLM request. 12000 fits Groq's free tier |
+| `API_KEY` | Key clients send in the `X-API-Key` header. **Required on a network-reachable server** |
+| `ADMIN_API_KEY` | Key for the LLM-switching routes (`X-Admin-Key` header) |
+| `WHISPER_HOST`, `WHISPER_PORT`, `WHISPER_MODEL`, `WHISPER_LANGUAGE` | Whisper server and model |
+| `MAX_CONCURRENT_RECORDINGS` | Simultaneous recordings (about 0.5 GB of RAM each) |
+| `LEAVE_WHEN_ALONE_SECONDS`, `LOBBY_TIMEOUT_SECONDS`, `MAX_RECORDING_SECONDS` | When the bot gives up or leaves the meeting |
+| `TIMEZONE` | Time zone for the date and time written in the minutes (the container runs in UTC) |
 
-Para gerar uma chave: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+To generate a key: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
 ## 7. API
 
-Todas as rotas exigem `X-API-Key` quando `API_KEY` está definida. Os esquemas completos ficam em `/docs` (Swagger).
+All routes require `X-API-Key` when `API_KEY` is set. Full schemas are at `/docs` (Swagger).
 
-| Método e rota | Função |
+| Method and route | Purpose |
 |---|---|
-| `GET /minutes/templates` | Modelos de ata e campos do cabeçalho |
-| `POST /minutes/templates/draft` | Transforma uma descrição em texto num modelo personalizado |
-| `POST /minutes/templates/translate` | Traduz os títulos de um modelo personalizado para o inglês |
-| `POST /minutes/templates/docx` | Envia um Word próprio para servir de modelo |
-| `GET /minutes/templates/docx/{id}/preview` | Seções reconhecidas no Word enviado |
-| `POST /minutes/from-transcript` | Cria um job a partir de uma transcrição pronta |
-| `POST /minutes/from-recording` | Cria um job a partir de uma gravação já transcrita |
-| `POST /minutes/record-and-generate` | Envia o bot para a reunião, grava e gera a ata |
-| `GET /minutes/jobs` | Lista os jobs (filtros `project_id` e `status`) |
-| `GET /minutes/jobs/{id}` | Situação e etapa de um job |
-| `POST /minutes/jobs/{id}/stop` | Faz o bot sair e segue para a ata |
-| `POST /minutes/jobs/{id}/retry` | Tenta de novo um job que falhou |
-| `PUT /minutes/jobs/{id}/participants` | Troca a lista de participantes até a ata começar a ser gerada |
-| `GET /minutes/jobs/{id}/result` | Ata em JSON, uso de tokens e custo |
-| `GET /minutes/jobs/{id}/download` | Ata em `.docx` (ou PDF com `?format=pdf`) |
-| `GET/PUT/DELETE /minutes/settings/llm` | LLM escolhido por tela (exige `X-Admin-Key`) |
+| `GET /minutes/templates` | Minutes templates and header fields |
+| `POST /minutes/templates/draft` | Turns a text description into a custom template |
+| `POST /minutes/templates/translate` | Translates a custom template's headings into English |
+| `POST /minutes/templates/docx` | Uploads your own Word file to use as a template |
+| `GET /minutes/templates/docx/{id}/preview` | Sections recognized in the uploaded Word file |
+| `POST /minutes/from-transcript` | Creates a job from a ready transcript |
+| `POST /minutes/from-recording` | Creates a job from an already transcribed recording |
+| `POST /minutes/record-and-generate` | Sends the bot to the meeting, records and generates the minutes |
+| `GET /minutes/jobs` | Lists jobs (filters `project_id` and `status`) |
+| `GET /minutes/jobs/{id}` | Status and stage of a job |
+| `POST /minutes/jobs/{id}/stop` | Makes the bot leave and moves on to the minutes |
+| `POST /minutes/jobs/{id}/retry` | Retries a failed job |
+| `PUT /minutes/jobs/{id}/participants` | Replaces the participant list until minutes generation starts |
+| `GET /minutes/jobs/{id}/result` | Minutes as JSON, token usage and cost |
+| `GET /minutes/jobs/{id}/download` | Minutes as `.docx` (or PDF with `?format=pdf`) |
+| `GET/PUT/DELETE /minutes/settings/llm` | LLM chosen on screen (requires `X-Admin-Key`) |
 
-Exemplo com uma reunião do dataset:
+Example with a dataset meeting:
 
 ```bash
 curl -X POST http://localhost:8000/minutes/from-transcript \
      -H "Content-Type: application/json" \
      -d @datasets/reunioes/ES2004a/transcricao.json          # → 202 {"id": "...", "status": "queued"}
-curl http://localhost:8000/minutes/jobs/<id>                 # repita até "status": "done"
-curl -OJ http://localhost:8000/minutes/jobs/<id>/download    # baixa o .docx
+curl http://localhost:8000/minutes/jobs/<id>                 # repeat until "status": "done"
+curl -OJ http://localhost:8000/minutes/jobs/<id>/download    # downloads the .docx
 ```
 
-Com `callback_url` na criação do job, a API faz um `POST` para esse endereço quando o job termina. Assim o cliente não precisa ficar consultando.
+With a `callback_url` when creating the job, the API sends a `POST` to that address when the job finishes, so the client does not need to keep polling.
 
-## 8. Modelos de ata
+## 8. Minutes templates
 
-| Modelo | Uso | Seções |
+| Template | Use | Sections |
 |---|---|---|
-| `dell` | Reuniões com empresa parceira | Resumo em tópicos, tópicos discutidos, finalizado, em andamento, ideias, dúvidas, pendências, decisões, plano de ação, próxima reunião |
-| `professores` | Reuniões com professores | Mesma estrutura, com *feedback dos professores* e tom acadêmico |
-| `daily` | Reunião diária curta | Feito, em andamento, ideias, dúvidas, bloqueios, combinados |
-| `custom` | Personalizado | Definido na requisição: texto livre, lista de seções ou Word próprio |
+| `dell` | Meetings with a partner company | Bullet summary, topics discussed, finished, in progress, ideas, questions, pending items, decisions, action plan, next meeting |
+| `professores` | Meetings with professors | Same structure, with *professors' feedback* and an academic tone |
+| `daily` | Short daily meeting | Done, in progress, ideas, questions, blockers, agreements |
+| `custom` | Custom | Defined in the request: free text, a list of sections, or your own Word file |
 
-Cada seção tem um tipo (`paragraph`, `bullets`, `topics`, `table` ou `record`), instruções para o LLM e regras como "obrigatória" e "pode ficar vazia". Uma seção obrigatória sem conteúdo aparece como "Nenhum item registrado.", e o LLM é instruído a não inventar conteúdo para preenchê-la.
+Each section has a type (`paragraph`, `bullets`, `topics`, `table` or `record`), instructions for the LLM, and rules such as "required" and "may be empty". A required section with no content appears as "Nenhum item registrado." (No items recorded.), and the LLM is instructed not to make up content to fill it.
 
-## 9. Integração com o SGL
+## 9. SGL integration
 
-O SGL (Laravel + React) chama esta API **pelo servidor**, nunca pelo navegador, para a chave de acesso não ficar exposta. O fluxo da aba Reuniões é este:
+SGL (Laravel + React) calls this API **from its server**, never from the browser, so the access key is not exposed. The Reuniões tab flow is:
 
-1. O SGL busca os modelos (`GET /minutes/templates`) e mostra a galeria.
-2. Ao registrar a reunião, chama `POST /minutes/record-and-generate` com o `project_id`, o modelo, o link do Teams, os participantes e um `callback_url`. Guarda o id do job.
-3. O bot pede entrada no Teams. O SGL mostra a etapa, recebida pelo *webhook* ou por uma sincronização a cada minuto.
-4. Ao encerrar, chama `POST /minutes/jobs/{id}/stop`.
-5. Quando o job termina, o SGL baixa a ata (JSON e Word) e guarda no próprio armazenamento.
+1. SGL fetches the templates (`GET /minutes/templates`) and shows the gallery.
+2. When the meeting is registered, it calls `POST /minutes/record-and-generate` with the `project_id`, the template, the Teams link, the participants and a `callback_url`. It stores the job id.
+3. The bot asks to join in Teams. SGL shows the stage, received through the *webhook* or through a sync every minute.
+4. To end, it calls `POST /minutes/jobs/{id}/stop`.
+5. When the job finishes, SGL downloads the minutes (JSON and Word) and stores them in its own storage.
 
-Do lado do SGL são necessários `GRAVAI_URL` e `GRAVAI_API_KEY` no `.env` dele, além de acesso de rede entre os dois servidores. O mesmo fluxo pode ser simulado sem o SGL em `/demo/sgl`.
+On the SGL side, `GRAVAI_URL` and `GRAVAI_API_KEY` are needed in its `.env`, plus network access between the two servers. The same flow can be simulated without SGL at `/demo/sgl`.
 
-## 10. Testes e qualidade de código
+## 10. Tests and code quality
 
 ```bash
-make check       # ruff (lint e formatação) + pytest
-uv run pytest    # só os testes
+make check       # ruff (lint and formatting) + pytest
+uv run pytest    # tests only
 ```
 
-São **244 testes automatizados** que rodam sem LLM, sem Whisper e sem Teams. O LLM `fake` e reuniões do dataset fazem o papel das dependências externas. Eles cobrem:
+There are **244 automated tests** that run without an LLM, without Whisper and without Teams. The `fake` LLM and dataset meetings stand in for the external dependencies. They cover:
 
-- normalização da transcrição;
-- montagem do prompt e leitura da resposta;
-- divisão e consolidação de reuniões longas;
-- geração do Word, Word próprio e PDF;
-- fila de jobs e recuperação depois de reinício;
-- rotas da API e chave de acesso;
-- detecção de admissão e de bot sozinho na chamada.
+- transcript normalization;
+- prompt building and response parsing;
+- splitting and consolidating long meetings;
+- Word, own-Word and PDF generation;
+- the job queue and recovery after a restart;
+- API routes and the access key;
+- detection of admission and of the bot being alone in the call.
 
-O código segue o `ruff`, com as regras em `pyproject.toml`. As dependências ficam travadas em `uv.lock`, e `requirements.txt` é exportado dele para quem não usa o uv.
+The code follows `ruff`, with the rules in `pyproject.toml`. Dependencies are locked in `uv.lock`, and `requirements.txt` is exported from it for those who do not use uv.
 
-## 11. Experimentos e avaliação
+## 11. Experiments and evaluation
 
-- **Dataset.** Cinco reuniões reais do corpus AMI (ES2004a–d e TS3003d), com transcrições e resumos de referência do QMSum traduzidos para o português, mais reuniões reais do laboratório (`datasets/reais/`).
-- **Comparação de modelos.** O script [experiments/run_experiments.py](experiments/run_experiments.py) gera a ata de cada reunião com cada modelo e guarda o prompt, a resposta bruta, o Word, o tempo, os tokens e o custo estimado ([experiments/precos.json](experiments/precos.json)):
+- **Dataset.** Five real meetings from the AMI corpus (ES2004a–d and TS3003d), with transcripts and QMSum reference summaries translated into Portuguese, plus real lab meetings (`datasets/reais/`).
+- **Model comparison.** The script [experiments/run_experiments.py](experiments/run_experiments.py) generates the minutes of each meeting with each model and stores the prompt, the raw response, the Word file, the time, the tokens and the estimated cost ([experiments/precos.json](experiments/precos.json)):
   ```bash
   uv run python experiments/run_experiments.py --max-chars 12000
   ```
-- **Avaliação humana.** Feita por formulário: os respondentes leram trechos de uma reunião e compararam atas de LLMs diferentes, sem saber qual modelo gerou cada uma (ranking, fidelidade e utilidade).
+- **Human evaluation.** Done through a form: respondents read excerpts of a meeting and compared minutes from different LLMs without knowing which model produced each one (ranking, faithfulness and usefulness).
 
-Os resultados e a discussão estão no artigo do TCC.
+The results and discussion are in the thesis article.
 
-## 12. Limitações conhecidas
+## 12. Known limitations
 
-- Só o Microsoft Teams é suportado. A identificação de quem fala depende do destaque visual do Teams, então falas sobrepostas ou muito curtas podem ser atribuídas à pessoa errada.
-- O Whisper em CPU é lento: o custo cresce com a duração da reunião e o número de participantes.
-- No plano gratuito da Groq, reuniões longas ficam sujeitas ao limite de tokens por minuto. A geração espera e tenta de novo, o que deixa a ata mais demorada.
-- A ata é um rascunho para revisão humana: o LLM pode omitir pontos ou entender mal trechos com erro de transcrição.
-- A transcrição e a geração processam uma reunião por vez. As gravações simultâneas ficam na fila.
+- Only Microsoft Teams is supported. Speaker identification relies on Teams' visual highlight, so overlapping or very short utterances may be attributed to the wrong person.
+- Whisper on CPU is slow: the cost grows with the meeting length and the number of participants.
+- On Groq's free tier, long meetings are subject to the tokens-per-minute limit. Generation waits and retries, which makes the minutes take longer.
+- The minutes are a draft for human review: the LLM may omit points or misunderstand passages with transcription errors.
+- Transcription and generation process one meeting at a time. Simultaneous recordings wait in the queue.
 
-## 13. Trabalhos futuros
+## 13. Future work
 
-- **Parte 2 do TCC:** diarização e identificação dos falantes por amostras de voz, para não depender da interface do Teams.
-- Suporte ao Google Meet e ao Zoom.
-- LLM local (Ollama) em servidor com GPU, sem enviar a transcrição para fora.
-- Funções sobre o histórico de atas, como resumo entre reuniões e acompanhamento de tarefas.
+- **Part 2 of the thesis:** speaker diarization and identification from voice samples, so as not to depend on the Teams interface.
+- Support for Google Meet and Zoom.
+- A local LLM (Ollama) on a GPU server, without sending the transcript outside.
+- Features over the minutes history, such as cross-meeting summaries and task tracking.
 
-## 14. Autoria e licença
+## 14. Authorship and license
 
-**Parte 1 do TCC (geração de atas e integração com o SGL):** Ana Beatriz Beckman, Ciência da Computação, Universidade Federal de Campina Grande (UFCG), LaCInA.
+**Part 1 of the thesis (minutes generation and SGL integration):** Ana Beatriz Beckman, Computer Science, Federal University of Campina Grande (UFCG), LaCInA.
 
-O módulo de gravação, separação e transcrição vem do **GravAI original**, desenvolvido no LaCInA (ver o histórico do git para os demais contribuidores).
+The recording, slicing and transcription module comes from the **original GravAI**, developed at LaCInA (see the git history for the other contributors).
 
-Distribuído sob a licença **GNU GPL v3**. Veja [LICENSE](LICENSE).
+Distributed under the **GNU GPL v3** license. See [LICENSE](LICENSE).
