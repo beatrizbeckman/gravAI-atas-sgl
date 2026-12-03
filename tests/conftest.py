@@ -83,8 +83,9 @@ FILLED_MINUTES = {
 
 @pytest.fixture(autouse=True)
 def _no_api_key(monkeypatch):
-    """An API_KEY in the local .env must not leak into the tests; the ones about the key set it."""
+    """API_KEY/ADMIN_API_KEY in the local .env must not leak into the tests; the ones about the keys set them."""
     monkeypatch.setenv("API_KEY", "")
+    monkeypatch.setenv("ADMIN_API_KEY", "")
 
 
 @pytest.fixture(scope="session")
