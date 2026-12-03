@@ -1,0 +1,127 @@
+{
+  "id": "professores",
+  "name": "Ata de reunião com professores",
+  "description": "Reunião de orientação com professores: mesma estrutura da ata Dell, com feedback dos professores no lugar de ideias e propostas.",
+  "title": "ATA DE REUNIÃO COM PROFESSORES",
+  "subtitle": "Reunião interna de orientação",
+  "footer": "Ata de Reunião com Professores · {projeto} · Ata gerada automaticamente pelo GravAI",
+  "language": "pt-BR",
+  "tone": "Formal, em registro acadêmico. Terceira pessoa, frases curtas e objetivas. Diferenciar claramente o que os professores orientaram do que os alunos relataram; atribuir cada feedback ao professor que o deu.",
+  "header": [
+    {"key": "projeto", "label": "Projeto", "source": "request", "required": true},
+    {"key": "data", "label": "Data", "source": "request", "format": "DD/MM/AAAA", "required": true},
+    {"key": "horario", "label": "Horário", "source": "request", "format": "HH:MM – HH:MM"}
+  ],
+  "participants": {"title": "PARTICIPANTES", "source": "transcript"},
+  "sections": [
+    {
+      "key": "resumo_topicos",
+      "title": "RESUMO EM TÓPICOS",
+      "type": "bullets",
+      "required": false,
+      "synthesis": true,
+      "instructions": "De 3 a 6 itens curtos (até 15 palavras cada), sem texto corrido, com o essencial da reunião para quem só vai bater o olho: assuntos principais, orientações dos professores, decisões tomadas e próximos passos. Uma ideia por item, sem sub-itens e sem repetir os detalhes das outras seções."
+    },
+    {
+      "key": "topicos",
+      "title": "TÓPICOS DISCUTIDOS",
+      "type": "topics",
+      "required": true,
+      "min_items": 1,
+      "instructions": "Um item por assunto tratado, na ordem em que apareceu. Título curto (até 8 palavras) e resumo de 2 a 4 frases, indicando o que foi apresentado pelos alunos e como os professores reagiram."
+    },
+    {
+      "key": "resumo",
+      "title": "RESUMO DA REUNIÃO",
+      "type": "paragraph",
+      "required": true,
+      "instructions": "Um parágrafo de 3 a 6 frases com o objetivo da reunião, o que foi apresentado, a avaliação geral dos professores e o encaminhamento."
+    },
+    {
+      "key": "finalizado",
+      "title": "Finalizado",
+      "group": "RESUMO DA REUNIÃO",
+      "type": "bullets",
+      "required": true,
+      "allow_empty": true,
+      "instructions": "Entregas ou etapas relatadas como concluídas desde a última reunião."
+    },
+    {
+      "key": "em_andamento",
+      "title": "Em andamento",
+      "group": "RESUMO DA REUNIÃO",
+      "type": "bullets",
+      "required": true,
+      "allow_empty": true,
+      "instructions": "Trabalho iniciado e ainda não concluído, com o estado atual quando for mencionado."
+    },
+    {
+      "key": "feedback_professores",
+      "title": "Feedback dos professores",
+      "group": "RESUMO DA REUNIÃO",
+      "type": "bullets",
+      "required": true,
+      "allow_empty": false,
+      "instructions": "Orientações, críticas e elogios dados pelos professores, um por item, começando pelo nome do professor. Esta é a seção mais importante da ata."
+    },
+    {
+      "key": "duvidas",
+      "title": "Dúvidas em aberto",
+      "group": "RESUMO DA REUNIÃO",
+      "type": "bullets",
+      "required": true,
+      "allow_empty": true,
+      "instructions": "Perguntas dos alunos ou dos professores que ficaram sem resposta."
+    },
+    {
+      "key": "pendencias",
+      "title": "Pendências",
+      "group": "RESUMO DA REUNIÃO",
+      "type": "bullets",
+      "required": true,
+      "allow_empty": true,
+      "instructions": "Itens de reuniões anteriores ou desta que dependem de alguém e ainda não têm ação formal no plano."
+    },
+    {
+      "key": "decisoes",
+      "title": "DECISÕES",
+      "type": "table",
+      "required": true,
+      "allow_empty": true,
+      "id_prefix": "D",
+      "id_label": "Nº",
+      "columns": [
+        {"key": "decisao", "label": "Decisão"},
+        {"key": "aprovada_por", "label": "Aprovada por", "instructions": "Nome do professor que aprovou ou 'Grupo' quando foi consenso."}
+      ],
+      "instructions": "Escolhas fechadas NESTA reunião: o que os professores aprovaram ou o grupo aceitou, mesmo sem a palavra \"decidir\" (por exemplo \"então fica assim\", \"pode seguir com X\"). Uma linha por decisão, redigida como afirmação fechada. Não entram: decisões de reuniões anteriores que só foram relembradas, sugestões que ficaram em aberto e tarefas (vão para o plano de ação). Quem faz o quê e até quando é ação (\"o Lucas vai testar até quinta\"), não decisão. Marcar a próxima reunião não é decisão: vai em próxima reunião."
+    },
+    {
+      "key": "plano_acao",
+      "title": "PLANO DE AÇÃO",
+      "type": "table",
+      "required": true,
+      "allow_empty": true,
+      "id_prefix": "A",
+      "columns": [
+        {"key": "acao", "label": "Ação / Entregável"},
+        {"key": "responsavel", "label": "Responsável", "instructions": "Quem ficou com a tarefa: o nome completo da lista de participantes, mesmo que a fala use só o primeiro nome; alguém citado que não está na lista, com o nome como foi dito. 'A definir' se ninguém assumiu."},
+        {"key": "prazo", "label": "Prazo", "format": "DD/MM ou DD/MM HH:MM", "instructions": "Data pelo calendário dos dados da reunião; se um horário foi dito, acrescente depois da data (ex.: 30/10 12:00). 'A definir' se não foi combinado."},
+        {"key": "status", "label": "Status", "values": ["Pendente", "Em andamento", "Concluído"], "default": "Pendente"}
+      ],
+      "instructions": "Tarefas com dono, normalmente pedidas pelos professores. Começar cada ação com verbo no infinitivo."
+    },
+    {
+      "key": "proxima_reuniao",
+      "title": "PRÓXIMA REUNIÃO",
+      "type": "record",
+      "required": false,
+      "fields": [
+        {"key": "data", "label": "Data", "format": "DD/MM/AAAA"},
+        {"key": "horario", "label": "Horário", "format": "HH:MM"},
+        {"key": "pauta", "label": "Pauta prevista"}
+      ],
+      "instructions": "Preencher quando uma próxima reunião foi marcada, inclusive uma reunião rápida ou de acompanhamento: data pelo calendário dos dados da reunião, horário e o assunto previsto (ex.: acompanhar o andamento). Caso contrário, deixar os campos vazios."
+    }
+  ]
+}

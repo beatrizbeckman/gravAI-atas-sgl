@@ -1,0 +1,90 @@
+{
+  "id": "daily",
+  "name": "Daily",
+  "description": "Alinhamento diário do time: feito, em andamento, ideias, dúvidas, bloqueios e combinados. Curta e informal.",
+  "title": "Daily",
+  "subtitle": "Alinhamento diário do time",
+  "footer": "Daily · {projeto} · Ata gerada automaticamente pelo GravAI",
+  "language": "pt-BR",
+  "tone": "Informal e direto, como anotação de time. Itens curtos (uma linha), verbos no passado para o que foi feito e no presente para o que está em andamento. Pode usar primeira pessoa do plural. Sem introdução, sem conclusão.",
+  "header": [
+    {"key": "projeto", "label": "Projeto", "source": "request", "required": true},
+    {"key": "data", "label": "Data", "source": "request", "format": "DD/MM/AAAA · HH:MM – HH:MM", "required": true}
+  ],
+  "participants": {"title": "Time", "label": "Quem estava", "source": "transcript", "inline": true},
+  "sections": [
+    {
+      "key": "resumo_topicos",
+      "title": "Resumo em tópicos",
+      "type": "bullets",
+      "required": false,
+      "synthesis": true,
+      "instructions": "De 2 a 4 itens bem curtos (até 12 palavras cada), sem texto corrido, com o essencial da daily para quem só vai bater o olho: o que avançou, o que está travado e o que ficou combinado."
+    },
+    {
+      "key": "feito",
+      "title": "Feito desde a última daily",
+      "group": "Como foi",
+      "style": "bar",
+      "type": "bullets",
+      "required": true,
+      "allow_empty": true,
+      "instructions": "O que cada pessoa relatou como concluído, um item por entrega, começando pelo nome de quem fez."
+    },
+    {
+      "key": "em_andamento",
+      "title": "Em andamento hoje",
+      "group": "Como foi",
+      "style": "bar",
+      "type": "bullets",
+      "required": true,
+      "allow_empty": true,
+      "instructions": "No que cada pessoa vai trabalhar hoje, um item por pessoa ou por tarefa."
+    },
+    {
+      "key": "ideias",
+      "title": "Ideias",
+      "group": "Como foi",
+      "style": "bar",
+      "type": "bullets",
+      "required": true,
+      "allow_empty": true,
+      "instructions": "Sugestões levantadas que não viraram tarefa."
+    },
+    {
+      "key": "duvidas",
+      "title": "Dúvidas",
+      "group": "Como foi",
+      "style": "bar",
+      "type": "bullets",
+      "required": true,
+      "allow_empty": true,
+      "instructions": "Perguntas que ficaram sem resposta na daily."
+    },
+    {
+      "key": "bloqueios",
+      "title": "Travado / bloqueios",
+      "group": "Como foi",
+      "style": "bar",
+      "type": "bullets",
+      "required": true,
+      "allow_empty": true,
+      "instructions": "Qualquer coisa que impede alguém de avançar e de quem depende a solução."
+    },
+    {
+      "key": "combinados",
+      "title": "Combinados",
+      "type": "table",
+      "required": true,
+      "allow_empty": true,
+      "id_prefix": "A",
+      "columns": [
+        {"key": "o_que", "label": "O que"},
+        {"key": "quem", "label": "Quem", "instructions": "Quem ficou com a tarefa: o nome completo da lista de participantes, mesmo que a fala use só o primeiro nome; alguém citado que não está na lista, com o nome como foi dito. 'A definir' se ninguém assumiu."},
+        {"key": "ate_quando", "label": "Até quando", "format": "DD/MM ou DD/MM HH:MM", "instructions": "Data pelo calendário dos dados da reunião, com o horário se foi dito (ex.: 30/10 12:00). 'Próxima daily' quando não foi dito prazo."},
+        {"key": "status", "label": "Status", "values": ["Pendente", "Em andamento", "Concluído"], "default": "Pendente"}
+      ],
+      "instructions": "Somente o que foi combinado com nome de quem faz. Ação curta, começando com verbo no infinitivo."
+    }
+  ]
+}

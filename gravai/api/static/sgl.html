@@ -1,0 +1,1633 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="business">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aba Reuniões (simulação)</title>
+<!-- Same look as the SGL: Tailwind + daisyUI 5, theme "business", font Figtree. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5.0.35/daisyui.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5.0.35/themes.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.5"></script>
+<!-- "Ver ata" shows the Word file itself: JSZip opens the .docx and docx-preview draws its pages. -->
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx-preview@0.3.7/dist/docx-preview.min.js"></script>
+<style>
+  /* Comfortable reading size on large screens (everything in rem grows with it). */
+  html { font-size: 17px; }
+  body { font-family: Figtree, ui-sans-serif, system-ui, sans-serif; }
+  /* Miniature of a minutes page drawn from the template's sections: abstract bars, like the Google Docs gallery. */
+  .paper { background: #ecebe7; aspect-ratio: 1 / 1.25; overflow: hidden; padding: 11% 10%; border-radius: 3px; }
+  .paper .t { height: .22rem; width: 50%; margin: 0 auto .5rem; background: #52525b; border-radius: 1px; }
+  .paper .h { height: .22rem; background: #2563b0; border-radius: 1px; margin-top: .45rem; }
+  .paper .l { height: .17rem; background: #c9c8c4; border-radius: 1px; margin-top: .22rem; }
+  .paper .b { display: flex; align-items: center; gap: .22rem; margin-top: .22rem; }
+  .paper .b::before { content: ""; width: .22rem; height: .22rem; border-radius: 50%; background: #8a8984; flex: none; }
+  .paper .b .l { margin-top: 0; flex: 1; }
+  .paper .g { display: grid; gap: .11rem; margin-top: .22rem; }
+  .paper .g .c { height: .22rem; background: #2563b0; }
+  .paper .g .r { height: .17rem; background: #c9c8c4; }
+  .sel .paper { background: #f6f5f1; }
+  /* The project's models in one row that scrolls sideways, with a thin bar (more than fit in the dialog). */
+  .trilho { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--color-base-content) 30%, transparent) transparent; scroll-snap-type: x proximity; }
+  .trilho > * { flex: none; scroll-snap-align: start; }
+  /* The ⋯ menu of a model card: a popover, so the scrolling row does not cut it. Placed by abrirMenu(). */
+  #menu-modelo, .menu-baixar { inset: auto; margin: 0; }
+  /* Readable preview of a template */
+  .pagina { background: #fff; color: #18181b; border-radius: 4px; padding: 28px 30px; font-size: 13px; }
+  .pagina .h { color: #1e4f8a; font-weight: 700; text-transform: uppercase; margin-top: 14px; font-size: 12px; }
+  .pagina .l { height: 7px; background: #e4e4e7; border-radius: 2px; margin-top: 6px; }
+  .pagina table { width: 100%; margin-top: 6px; border-collapse: collapse; font-size: 11px; }
+  .pagina th { background: #1e4f8a; color: #fff; text-align: left; padding: 3px 6px; font-weight: 600; }
+  .pagina td { border: 1px solid #e4e4e7; height: 16px; }
+  /* Dialogs never taller than the screen: header and footer stay, the middle scrolls. */
+  .modal-box.janela { max-height: 90vh; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .janela .corpo { overflow-y: auto; flex: 1; }
+  #modal-ata .modal-box { max-height: 85vh; overflow-y: auto; }
+  /* 7-step progress of a minutes */
+  .etapas { display: flex; gap: 4px; margin-top: 6px; width: 110px; }
+  .etapas span { height: 3px; flex: 1; border-radius: 2px; background: color-mix(in oklab, var(--color-base-content) 15%, transparent); }
+  .etapas .ok { background: var(--color-info); }
+  .etapas .rec { background: var(--color-error); }
+  /* The Word pages inside "Ver ata": white sheets on the dialog background, scrolling sideways on small screens. */
+  #ata-folha { overflow-x: auto; }
+  #ata-folha .docx-wrapper { background: transparent; padding: 16px 0; }
+  /* Previews of an own Word model (editor and eye of the card): the same pages, smaller. */
+  .previa-word .docx-wrapper { background: transparent; padding: 12px 0; zoom: .7; }
+  .previa-word .docx-wrapper > section.docx { margin-bottom: 12px; box-shadow: 0 2px 10px rgb(0 0 0 / .35); }
+  #ata-folha .docx-wrapper > section.docx { margin-bottom: 16px; box-shadow: 0 2px 10px rgb(0 0 0 / .35); }
+</style>
+</head>
+<body class="bg-base-200 min-h-screen">
+<!--
+  Only the content of the "Reuniões" tab. In the SGL it goes inside the project page
+  (Projetos/Show.tsx), under the tab bar that already exists there; the sidebar, the
+  project card and the other tabs are the SGL's and are not repeated here.
+-->
+<main class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+  <div class="card bg-base-100 shadow-xl">
+    <div class="card-body p-8">
+
+      <!-- ===================================================== Atas do projeto -->
+      <div class="border-base-300 flex flex-wrap items-center justify-between gap-3 border-b pb-6">
+        <h3 class="text-2xl font-semibold">Atas do Projeto</h3>
+        <div class="flex flex-wrap items-center gap-2">
+        <!-- Only administrators see this button in the SGL (simulated here: everyone sees it). -->
+        <button type="button" id="abrir-ia" class="btn btn-ghost" title="Configurações de inteligência artificial (administradores)">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></svg>
+          IA
+        </button>
+        <button type="button" id="abrir-registrar" class="btn btn-primary">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
+          Registrar reunião
+        </button>
+        </div>
+      </div>
+
+      <div id="gravai-off" role="alert" class="alert alert-warning mt-4 hidden">
+        <span>O GravAI está indisponível no momento. Tente mais tarde.</span>
+      </div>
+
+      <!-- Empty state -->
+      <div id="vazio" class="hidden flex-col items-center py-12 text-center">
+        <span class="bg-base-200 mb-4 inline-flex h-12 w-12 items-center justify-center rounded-full">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.6" stroke="currentColor" class="text-base-content/70 h-6 w-6"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z"/></svg>
+        </span>
+        <div class="font-semibold">Nenhuma ata neste projeto ainda</div>
+        <p class="text-base-content/70 mt-2 max-w-md text-sm">Clique em <b class="text-base-content">Registrar reunião</b>, cole o link do Teams e marque quem vai participar. O GravAI grava e entrega a ata aqui.</p>
+      </div>
+
+      <div id="lista" class="hidden">
+        <div class="overflow-x-auto">
+          <table class="table w-full">
+            <thead><tr class="text-base-content/70"><th>Reunião</th><th>Data</th><th>Participantes</th><th>Ata</th><th class="text-right">Ações</th></tr></thead>
+            <tbody id="atas"></tbody>
+          </table>
+        </div>
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <span id="mostrando" class="text-base-content/60 text-sm"></span>
+          <div id="paginas" class="join"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- ===================================================== Registrar reunião (modal with two views) -->
+<dialog id="modal-registrar" class="modal">
+  <div class="modal-box janela max-w-4xl">
+
+    <!-- View 1: Registrar reunião -->
+    <form id="form" class="flex min-h-0 flex-1 flex-col">
+      <div class="border-base-300 flex items-start gap-3 border-b px-6 py-5">
+        <div class="flex-1">
+          <h3 class="text-xl font-semibold">Registrar reunião</h3>
+          <p class="text-base-content/70 mt-1 text-sm">O GravAI entra na reunião do Teams, grava e entrega a ata para você revisar.</p>
+        </div>
+        <button type="button" class="btn btn-sm btn-circle btn-ghost" data-fechar aria-label="Fechar">✕</button>
+      </div>
+
+      <div class="corpo space-y-8 px-6 py-6">
+        <!-- 1 · Modelo de ata -->
+        <section>
+          <div class="mb-3 flex items-center gap-3">
+            <span class="bg-base-300 inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold">1</span>
+            <span class="font-semibold">Modelo de ata</span><span class="text-error">*</span>
+          </div>
+          <!-- "+ Novo modelo" stays still on the left; the project's models scroll sideways next to it. -->
+          <div class="flex items-stretch gap-4">
+            <div class="flex-none pt-3">
+              <button type="button" id="novo-modelo" class="group block w-28 text-left" aria-haspopup="menu">
+                <div class="rounded-md border-2 border-transparent p-0.5">
+                  <div class="border-base-content/25 text-base-content/60 group-hover:border-info group-hover:text-info flex aspect-[1/1.25] flex-col items-center justify-center rounded border border-dashed px-2 text-center text-xs transition">
+                    <span class="text-3xl font-light">+</span>
+                  </div>
+                </div>
+                <div class="mt-2 text-sm font-medium leading-tight">Novo modelo</div>
+              </button>
+              <div id="n-modelos" class="text-base-content/60 text-xs"></div>
+            </div>
+            <div class="bg-base-300 w-px flex-none"></div>
+            <div id="galeria" class="trilho flex min-w-0 flex-1 gap-4 overflow-x-auto pb-3 pr-3 pt-3"></div>
+          </div>
+          <div id="menu-modelo" popover class="bg-base-100 border-base-300 text-base-content rounded-box w-64 border p-2 shadow-xl"></div>
+          <input id="arquivo-word" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
+
+          <!-- "A IA vai preencher": the sections of the chosen model -->
+          <div class="bg-base-200 mt-4 flex flex-wrap items-center gap-2 rounded-md px-3 py-2 text-sm">
+            <span class="text-base-content/70 mr-1">A IA vai preencher:</span>
+            <div id="chips" class="flex flex-1 flex-wrap gap-2"></div>
+          </div>
+
+          <!-- Preview of the chosen model -->
+          <div id="previa" class="bg-base-200 mt-3 hidden rounded-md">
+            <div class="border-base-300 flex items-start gap-3 border-b px-4 py-3">
+              <div class="flex-1">
+                <div class="font-semibold">Prévia: <span id="previa-nome"></span></div>
+                <p id="previa-desc" class="text-base-content/70 text-sm"></p>
+              </div>
+              <button type="button" id="fechar-previa" class="btn btn-sm btn-circle btn-ghost" title="Fechar prévia" aria-label="Fechar prévia">✕</button>
+            </div>
+            <div class="p-4"><div id="previa-pagina" class="mx-auto max-w-2xl"></div></div>
+          </div>
+        </section>
+
+        <!-- 2 · Reunião -->
+        <section>
+          <div class="mb-3 flex items-center gap-3">
+            <span class="bg-base-300 inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold">2</span>
+            <span class="font-semibold">Reunião</span>
+          </div>
+          <div class="grid grid-cols-1 gap-4 lg:grid-cols-[2fr_3fr]">
+            <div class="form-control">
+              <span class="label-text mb-2 text-sm">Título da ata <span class="text-error">*</span></span>
+              <input id="titulo" type="text" class="input input-bordered w-full" placeholder="Ex.: Ata semanal Dell – 28/10/2026">
+            </div>
+            <div class="form-control">
+              <span class="label-text mb-2 text-sm">Link da reunião no Microsoft Teams <span class="text-error">*</span></span>
+              <input id="link" type="url" class="input input-bordered w-full" placeholder="https://teams.microsoft.com/l/meetup-join/...">
+              <div class="mt-2"><button type="button" id="usar-ultimo-link" class="btn btn-xs btn-info btn-soft hidden"></button></div>
+            </div>
+          </div>
+          <!-- Spoken language: whisper transcribes in it and the minutes are written in it. -->
+          <div class="mt-4">
+            <span id="idioma-rotulo" class="label-text mb-2 block text-sm">Idioma falado na reunião</span>
+            <div class="join" role="radiogroup" aria-labelledby="idioma-rotulo">
+              <input class="join-item btn btn-sm" type="radio" name="idioma" value="pt" aria-label="Português" checked>
+              <input class="join-item btn btn-sm" type="radio" name="idioma" value="en" aria-label="English">
+            </div>
+            <span class="text-base-content/60 mt-2 block text-xs">A ata é escrita no idioma da reunião. Títulos e campos saem em português e, em itálico, em inglês.</span>
+          </div>
+        </section>
+
+        <!-- 3 · Quem está na reunião -->
+        <section>
+          <div class="mb-3 flex items-center gap-3">
+            <span class="bg-base-300 inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold">3</span>
+            <span class="font-semibold">Quem está na reunião</span>
+          </div>
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span class="text-base-content/70">Membros do projeto · <span id="marcados"></span></span>
+            <span class="flex gap-4">
+              <button type="button" id="marcar-todos" class="link link-info link-hover">Marcar todos</button>
+              <button type="button" id="desmarcar" class="link link-info link-hover">Desmarcar</button>
+            </span>
+          </div>
+          <div id="membros" class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"></div>
+          <div class="mt-5">
+            <div class="mb-2 flex items-center justify-between gap-2 text-sm">
+              <span>Participantes externos <span class="text-base-content/50">(opcional)</span></span>
+              <button type="button" id="add-externo" class="link link-info link-hover text-sm">+ Adicionar participante externo</button>
+            </div>
+            <div id="externos" class="flex flex-col gap-2"></div>
+            <span class="text-base-content/60 mt-2 block text-xs">Quem estiver marcado ou listado aqui entra na ata com a instituição ao lado do nome. Os membros do projeto já vêm com a instituição do laboratório.</span>
+          </div>
+        </section>
+      </div>
+
+      <div class="border-base-300 flex flex-wrap items-center gap-4 border-t px-6 py-4">
+        <p class="text-base-content/80 flex min-w-64 flex-1 gap-2 text-sm">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="text-info mt-0.5 h-4 w-4 flex-none"><path stroke-linecap="round" stroke-linejoin="round" d="m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z"/></svg>
+          <span>Depois de convidar, <b class="text-base-content">admita o GravAI no Teams</b>. Ele sai quando a reunião for encerrada para todos, quando você clicar em Encerrar na lista ou quando ficar sozinho na chamada.</span>
+        </p>
+        <button type="button" class="btn" data-fechar>Cancelar</button>
+        <button type="submit" id="enviar" class="btn btn-primary">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 3v1.5M15.75 3v1.5M4.5 8.25h15M5.25 6h13.5A1.5 1.5 0 0 1 20.25 7.5v10.5a1.5 1.5 0 0 1-1.5 1.5H5.25a1.5 1.5 0 0 1-1.5-1.5V7.5A1.5 1.5 0 0 1 5.25 6Zm4.5 7.5h.008v.008H9.75V13.5Zm4.5 0h.008v.008h-.008V13.5Z"/></svg>
+          Convidar bot para a reunião
+        </button>
+      </div>
+    </form>
+
+    <!-- View 2: Personalizar modelo (EditorModeloAta) -->
+    <div id="personalizar" class="hidden min-h-0 flex-1 flex-col">
+      <div class="border-base-300 flex items-center gap-4 border-b px-6 py-5">
+        <button type="button" class="btn btn-sm btn-square btn-outline" data-voltar aria-label="Voltar">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5"/></svg>
+        </button>
+        <div class="flex-1">
+          <div class="text-base-content/60 text-xs">Registrar reunião ›</div>
+          <h3 class="text-xl font-semibold">Personalizar modelo</h3>
+        </div>
+        <button type="button" class="btn btn-sm btn-circle btn-ghost" data-fechar aria-label="Fechar">✕</button>
+      </div>
+
+      <div class="corpo space-y-6 px-6 py-6">
+        <!-- Own Word file: the minutes are written into it; only the ticked sections change. -->
+        <div id="bloco-word" class="hidden">
+          <div role="alert" class="alert alert-info alert-soft text-sm">
+            <span>A ata sai <b>no seu próprio Word</b>: logo, cabeçalho, fontes e cores ficam iguais. A cada reunião, só o conteúdo das seções marcadas abaixo e os campos (data, horário, projeto, participantes) mudam.</span>
+          </div>
+          <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm">Prévia do seu Word: <span class="text-base-content/60">o que está entre « » é o que muda a cada reunião.</span></span>
+            <button type="button" id="word-trocar" class="btn btn-xs btn-outline">Enviar outra versão do Word</button>
+          </div>
+          <div id="word-previa" class="bg-base-200 mt-2 max-h-96 overflow-auto rounded-md"></div>
+        </div>
+
+        <div id="bloco-descricao">
+          <span class="mb-2 block text-sm">Como você quer a ata? <span class="text-error">*</span></span>
+          <textarea id="m-texto" class="textarea textarea-bordered w-full" rows="3"
+            placeholder="Ex.: Quero o objetivo do projeto, as decisões, as dúvidas que ficaram e as tarefas com quem faz e até quando."></textarea>
+          <div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
+            <span class="text-base-content/60">Adicionar ao texto:</span>
+            <button type="button" class="btn btn-xs btn-outline" data-frase="Quero um resumo da reunião.">+ Resumo</button>
+            <button type="button" class="btn btn-xs btn-outline" data-frase="Quero os riscos levantados.">+ Riscos</button>
+            <button type="button" class="btn btn-xs btn-outline" data-frase="Quero a data e a pauta da próxima reunião.">+ Próxima reunião</button>
+          </div>
+        </div>
+
+        <!-- Tone: two ready options; "Personalizado" opens the free text (the buttons write common phrases in it). -->
+        <div>
+          <span class="mb-2 block text-sm">Tom da ata</span>
+          <div id="tons" class="bg-base-200/40 border-base-300 flex flex-col gap-2 rounded-md border p-4" role="radiogroup" aria-label="Tom da ata">
+            <label class="flex cursor-pointer items-center gap-3 text-sm"><input type="radio" name="tom" value="formal" class="radio radio-sm"> Formal <span class="text-base-content/50 text-xs">objetivo, em 3ª pessoa</span></label>
+            <label class="flex cursor-pointer items-center gap-3 text-sm"><input type="radio" name="tom" value="informal" class="radio radio-sm"> Informal <span class="text-base-content/50 text-xs">direto, em linguagem simples</span></label>
+            <label class="flex cursor-pointer items-center gap-3 text-sm"><input type="radio" name="tom" value="personalizado" class="radio radio-sm"> Personalizado <span class="text-base-content/50 text-xs">descreva o estilo do seu jeito</span></label>
+            <div id="tom-personalizado" class="mt-2 hidden pl-7">
+              <div id="estilos" class="mb-3 flex flex-wrap gap-2"></div>
+              <input id="m-tom" type="text" class="input input-bordered w-full" maxlength="300" placeholder="Ex.: informal, em 1ª pessoa do plural, dizendo quem falou cada coisa">
+            </div>
+          </div>
+          <div class="mt-3 flex justify-end">
+            <button type="button" id="transformar" class="btn btn-outline">✦ Transformar em seções</button>
+          </div>
+        </div>
+
+        <div class="border-base-300 border-t pt-6">
+          <div class="mb-3 flex items-center justify-between gap-3">
+            <span class="font-semibold">Seções que a IA vai preencher <span id="n-secoes" class="text-base-content/50 font-normal"></span></span>
+            <button type="button" id="add-secao" class="btn btn-sm btn-ghost text-info border-info/40 border-dashed">+ Seção</button>
+          </div>
+          <div id="secoes-cabecalho" class="text-base-content/60 mb-1 hidden gap-2 pl-8 text-xs lg:grid lg:grid-cols-[1.6fr_1fr_3fr_auto]">
+            <span>Título</span><span>Tipo</span><span>Instruções (opcional)</span><span class="w-28"></span>
+          </div>
+          <div id="secoes" class="space-y-2"></div>
+          <p id="secoes-vazio" class="text-base-content/60 hidden py-4 text-sm">Descreva a ata acima e clique em "Transformar em seções", ou monte as seções com "+ Seção".</p>
+        </div>
+
+        <div class="border-base-300 flex flex-wrap items-center gap-x-5 gap-y-3 border-t pt-5">
+          <label class="flex cursor-pointer items-center gap-3">
+            <input id="salvar-projeto" type="checkbox" class="checkbox checkbox-sm checkbox-info">
+            <span id="salvar-rotulo" class="text-sm">Salvar nos modelos do projeto</span>
+          </label>
+          <label class="flex items-center gap-2 text-sm">
+            <span>Nome <span class="text-error">*</span></span>
+            <input id="m-nome" type="text" class="input input-bordered input-sm w-56" placeholder="Ex.: Ata semanal Dell">
+          </label>
+          <span id="salvar-dica" class="text-base-content/60 text-xs"></span>
+        </div>
+        <div id="editor-erro" class="text-error text-sm"></div>
+      </div>
+
+      <div class="border-base-300 flex justify-end gap-3 border-t px-6 py-4">
+        <button type="button" class="btn" data-voltar>Voltar</button>
+        <button type="button" id="usar-modelo" class="btn btn-primary">Usar este modelo</button>
+      </div>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>fechar</button></form>
+</dialog>
+
+<!-- Minutes viewer -->
+<dialog id="modal-ata" class="modal">
+  <div class="modal-box max-w-5xl">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Fechar">✕</button></form>
+    <h3 class="text-lg font-bold" id="ata-titulo">Ata</h3>
+    <div role="alert" class="alert alert-warning alert-soft my-3 flex flex-wrap text-sm">
+      <span class="flex-1">Rascunho gerado por IA. Baixe o Word para revisar e editar antes de compartilhar.</span>
+      <button id="ata-baixar" class="btn btn-sm btn-primary" aria-haspopup="menu">Baixar ▾</button>
+      <div id="menu-baixar-ata" popover class="menu-baixar bg-base-100 border-base-300 text-base-content rounded-box w-56 border p-2 shadow-xl"></div>
+    </div>
+    <!-- The .docx itself, drawn by docx-preview: what is shown here is exactly what is downloaded. -->
+    <div id="ata-folha" class="bg-base-200 rounded-md"></div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>fechar</button></form>
+</dialog>
+
+<!-- "Ver detalhes" of a meeting whose minutes were not generated: what happened and the technical message. -->
+<dialog id="modal-detalhes" class="modal">
+  <div class="modal-box">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Fechar">✕</button></form>
+    <h3 class="text-lg font-bold" id="detalhes-titulo">Detalhes</h3>
+    <p class="mt-3" id="detalhes-texto"></p>
+    <div class="mt-4 text-xs font-semibold uppercase tracking-wide text-base-content/60">Mensagem técnica</div>
+    <pre class="bg-base-200 mt-1 whitespace-pre-wrap rounded-md p-3 text-xs" id="detalhes-tecnico"></pre>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>fechar</button></form>
+</dialog>
+
+<!-- Configurações de inteligência artificial: which LLM writes the minutes. Administrators only. -->
+<dialog id="modal-ia" class="modal">
+  <div class="modal-box max-w-2xl">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Fechar">✕</button></form>
+    <h3 class="text-lg font-bold">Configurações de inteligência artificial</h3>
+    <p class="text-base-content/60 mt-1 text-sm">O modelo que escreve as atas. Vale para as próximas atas de todos os projetos, sem reiniciar o GravAI.</p>
+    <div id="ia-origem" class="mt-3 text-xs"></div>
+    <div class="mt-4 flex flex-col gap-4">
+      <label class="block">
+        <span class="mb-1 block text-sm">Provedor</span>
+        <select id="ia-provedor" class="select select-bordered w-full"></select>
+      </label>
+      <label class="block hidden" id="ia-url-bloco">
+        <span class="mb-1 block text-sm">Endereço da API</span>
+        <input id="ia-url" type="url" class="input input-bordered w-full" placeholder="https://.../v1">
+      </label>
+      <div>
+        <span class="mb-1 block text-sm">Modelo de linguagem</span>
+        <div class="flex gap-2">
+          <input id="ia-modelo" type="text" list="ia-modelos" class="input input-bordered flex-1" placeholder="Ex.: openai/gpt-oss-120b" autocomplete="off">
+          <datalist id="ia-modelos"></datalist>
+          <button type="button" id="ia-listar" class="btn btn-outline">Ver modelos do provedor</button>
+        </div>
+      </div>
+      <label class="block" id="ia-chave-bloco">
+        <span class="mb-1 block text-sm">Chave de API</span>
+        <input id="ia-chave" type="password" class="input input-bordered w-full" autocomplete="new-password">
+        <span class="text-base-content/60 mt-1 block text-xs">Fica guardada só no servidor do GravAI e nunca volta para o navegador. Em branco, mantém a chave atual deste provedor.</span>
+      </label>
+      <div>
+        <span class="mb-1 block text-sm">Preço do modelo <span class="text-base-content/50">(opcional, US$ por 1 milhão de tokens)</span></span>
+        <div class="flex gap-2">
+          <input id="ia-preco-entrada" type="number" min="0" step="0.001" class="input input-bordered flex-1" placeholder="Entrada (ex.: 0,15)">
+          <input id="ia-preco-saida" type="number" min="0" step="0.001" class="input input-bordered flex-1" placeholder="Saída (ex.: 0,60)">
+        </div>
+        <span class="text-base-content/60 mt-1 block text-xs">Com o preço, cada ata informa quanto custou e o custo por hora de reunião.</span>
+      </div>
+    </div>
+    <div id="ia-resultado" class="mt-4 hidden text-sm"></div>
+    <p class="text-base-content/60 mt-4 text-xs">🔒 Configuração restrita a administradores autorizados.</p>
+    <div class="modal-action flex-wrap">
+      <button type="button" id="ia-env" class="btn btn-ghost mr-auto" title="Volta ao modelo definido no .env do servidor">Usar o padrão do servidor</button>
+      <button type="button" id="ia-testar" class="btn btn-outline">Testar conexão</button>
+      <button type="button" id="ia-salvar" class="btn btn-primary">Salvar</button>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>fechar</button></form>
+</dialog>
+
+<div class="toast toast-end z-50" id="toasts"></div>
+<!-- "Baixar ▾" of a minutes in the list: Word, then PDF. -->
+<div id="menu-baixar" popover class="menu-baixar bg-base-100 border-base-300 text-base-content rounded-box w-56 border p-2 shadow-xl"></div>
+
+<script>
+(() => {
+  // ------------------------------------------------------------ helpers
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const store = {
+    get(key, fallback) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; } },
+    // Returns the error (blocked site data, full quota…) instead of hiding it; null when saved.
+    set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return null; } catch (err) { console.error(`localStorage ${key}:`, err); return err; } },
+  };
+  const toast = (msg, kind = "info") => {
+    const el = document.createElement("div");
+    el.className = `alert alert-${kind === "error" ? "error" : kind === "success" ? "success" : "info"}`;
+    el.innerHTML = `<span>${esc(msg)}</span>`;
+    // An open dialog sits on the top layer and would hide the page's toasts: show them inside it.
+    const caixa = $("toasts");
+    const aberto = document.querySelector("dialog[open]");
+    if (aberto && caixa.parentElement !== aberto) aberto.appendChild(caixa);
+    if (!aberto && caixa.parentElement !== document.body) document.body.appendChild(caixa);
+    caixa.appendChild(el);
+    setTimeout(() => el.remove(), 5000);
+  };
+  const hoje = () => new Date().toLocaleDateString("pt-BR");
+  const ddmm = (d) => new Date(d).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+  const hhmm = (d) => new Date(d).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const ICON = {
+    olho: '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></svg>',
+    olhoFechado: '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88"/></svg>',
+    baixar: '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>',
+    repetir: '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99"/></svg>',
+    check: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-3 w-3"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-8 8a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.4L8 12.6l7.3-7.3a1 1 0 0 1 1.4 0Z" clip-rule="evenodd"/></svg>',
+    alerta: '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="h-3 w-3"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9.303 3.376c.866 1.5-.217 3.374-1.948 3.374H4.645c-1.73 0-2.813-1.874-1.948-3.374L10.051 3.378c.866-1.5 3.032-1.5 3.898 0l7.354 12.748ZM12 15.75h.007v.008H12v-.008Z"/></svg>',
+  };
+
+  // API key (API_KEY on the server): asked on the first 401, kept in this tab only.
+  const KEY_STORE = "gravai-api-key";
+  const readKey = () => { try { return sessionStorage.getItem(KEY_STORE) || ""; } catch { return ""; } };
+  const saveKey = (k) => { try { sessionStorage.setItem(KEY_STORE, k); } catch { /* ask again next time */ } };
+  const authFetch = async (path, options = {}) => {
+    const send = () => fetch(path, { ...options, headers: { ...(options.headers || {}), ...(readKey() ? { "X-API-Key": readKey() } : {}) } });
+    let res = await send();
+    if (res.status === 401) {
+      const k = window.prompt("Esta API pede uma chave de acesso (API_KEY do servidor):");
+      if (k) { saveKey(k.trim()); res = await send(); }
+    }
+    return res;
+  };
+  const describeError = (status, data) => {
+    if (!data || !data.detail) return `HTTP ${status}`;
+    if (typeof data.detail === "string") return data.detail;
+    return data.detail.map((e) => `${(e.loc || []).slice(1).join(".")}: ${e.msg}`).join("; ");
+  };
+  const api = async (path, options) => {
+    const res = await authFetch(path, options);
+    const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+    if (!res.ok) throw new Error(describeError(res.status, data));
+    return data;
+  };
+  const postJson = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+  // ------------------------------------------- data that comes from the SGL (simulated here)
+  // In the SGL these are Inertia props of the project page (ProjetosController@show):
+  //   projeto           -> the Projeto being shown
+  //   membrosProjeto    -> $projeto->usuarios() with an approved link, the people registered in the project,
+  //                        same shape as participantesProjeto ({id, name, foto_url, funcao}) but not paginated
+  //   instituicaoPadrao -> the institution of the project members (config of the SGL, "UFCG"); external
+  //                        participants get theirs typed in the dialog
+  //   auth.user         -> who is logged in (author of the minutes)
+  //   modelosAta        -> the project's minutes models (a table of the SGL: projeto_id, spec, padrão), see
+  //                        modelosDoProjeto(); here only the starting value, what the person changes goes to localStorage
+  // Only this block is fake; the rest of the page uses it exactly as the SGL component will.
+  const SGL = {
+    projeto: { id: "sgl-demo-dell", nome: "Controle Remoto Universal", cliente: "Dell Technologies" },
+    membrosProjeto: [
+      { id: 1, name: "Cláudio Campelo", foto_url: null, funcao: "Coordenador" },
+      { id: 2, name: "Marina Souza", foto_url: null, funcao: "Desenvolvedora" },
+      { id: 3, name: "Rafael Lima", foto_url: null, funcao: "Desenvolvedor" },
+      { id: 4, name: "João Pereira", foto_url: null, funcao: "Pesquisador" },
+      { id: 5, name: "Ana Lima", foto_url: null, funcao: "Desenvolvedora" },
+      { id: 6, name: "Pedro Alves", foto_url: null, funcao: "Estagiário" },
+    ],
+    usuario: { id: 1, name: "Cláudio Campelo" },
+    instituicaoPadrao: "UFCG",
+    // A new project starts with only the Daily, the test model kept for the tests (01/12).
+    modelosAta: { modelos: [{ id: "pronto-daily", laboratorio: "daily" }], padrao: null },
+  };
+  const projeto = { ...SGL.projeto, membros: SGL.membrosProjeto.map((m) => m.name) };
+  const USUARIO = SGL.usuario.name;
+  const reunioesSalvas = () => store.get("sgl-reunioes", {});               // job id -> {titulo, autor, participantes, nomeModelo}
+  const ultimosLinks = () => store.get("sgl-ultimo-link", {});              // projeto_id -> {link, quando}
+  const presencas = () => store.get("sgl-presenca", {});                    // projeto_id -> members ticked last time
+
+  // ----------------------------------------------------- models (gallery)
+  // Everything is per project: each project has its own list of models (up to LIMITE_MODELOS), one of them
+  // the default, and any of them can be deleted, even all. Every model is made by the project's people
+  // (described, or imported from a Word file) and is sent as `custom`:
+  //   {id, name, tone, descricao, sections | instructions, base_docx?}
+  // The one exception is the Daily, a ready-made template of the API kept for the tests:
+  //   {id: "pronto-daily", laboratorio: "daily"}, sent as `template: "daily"`.
+  const PRONTOS = { daily: "Daily" };
+  let templates = []; // GET /minutes/templates: the ready-made ones' sections, for the thumbnail
+  const LIMITE_MODELOS = 10;
+  const TEMP = "nao-salvo";
+  let temporario = null;  // a model used only in this registration, without saving it (card "Não salvo")
+  let rascunho = null;    // the copy being edited in the "Personalizar modelo" view
+  let editando = null;    // what the editor is changing: {salvo: id} | {temp: true} | null (a new model)
+  let escolha = null;     // gallery card: a model id or TEMP
+
+  const secoesDe = (m) => (m?.sections?.length ? m.sections : m?.instructions ? [{ title: "Conteúdo", type: "paragraph" }] : null);
+
+  function modelosDoProjeto() {
+    const salvo = store.get("sgl-modelos", {})[projeto.id];
+    if (salvo) {
+      // Dell and professores left the page on 01/12 (only the Daily stays): drop the ones saved before.
+      const dados = clone(salvo);
+      dados.modelos = dados.modelos.filter((m) => !m.laboratorio || PRONTOS[m.laboratorio]);
+      if (!dados.modelos.some((m) => m.id === dados.padrao)) dados.padrao = null;
+      return dados;
+    }
+    // Before 30/11 the page kept a single custom model per project: it comes along as the default.
+    const antigo = store.get("sgl-modelos-projeto", {})[projeto.id];
+    const inicial = clone(SGL.modelosAta);
+    if (antigo) { inicial.modelos.unshift({ id: "m-antigo", ...antigo }); inicial.padrao = "m-antigo"; }
+    return inicial;
+  }
+  function salvarModelos(dados) {
+    const todos = store.get("sgl-modelos", {});
+    todos[projeto.id] = dados;
+    return store.set("sgl-modelos", todos);
+  }
+  const novoId = () => `m-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+  function opcoes() {
+    const { modelos, padrao } = modelosDoProjeto();
+    const lista = [];
+    if (temporario) lista.push({ id: TEMP, nome: temporario.name || "Ata personalizada", selo: "Não salvo", secoes: secoesDe(temporario), custom: temporario });
+    // The default first, the others in the order they were added.
+    [...modelos].sort((a, b) => (b.id === padrao) - (a.id === padrao)).forEach((m) => {
+      const ehPadrao = m.id === padrao;
+      if (m.laboratorio) {
+        const t = templates.find((x) => x.id === m.laboratorio);
+        if (t) lista.push({ id: m.id, nome: PRONTOS[t.id] || t.name, desc: t.description, secoes: t.sections || [], template: t.id, padrao: ehPadrao, selo: ehPadrao ? "★ Padrão" : "" });
+        return;
+      }
+      const selo = [ehPadrao ? "★ Padrão" : "", m.base_docx ? "Word próprio" : ""].filter(Boolean).join(" · ");
+      lista.push({ id: m.id, nome: m.name || "Modelo sem nome", secoes: secoesDe(m), custom: m, padrao: ehPadrao, selo });
+    });
+    return lista;
+  }
+  const opcaoAtual = () => opcoes().find((o) => o.id === escolha);
+  const escolhaInicial = () => { const l = opcoes(); return (l.find((o) => o.padrao) || l[0])?.id || null; };
+
+  function miniatura(secoes) {
+    const corpo = (s) => {
+      if (s.type === "table" || s.type === "record") {
+        const n = Math.min(Math.max((s.columns || s.fields || []).length, 2), 5);
+        return `<div class="g" style="grid-template-columns:repeat(${n},1fr)">${'<div class="c"></div>'.repeat(n)}${'<div class="r"></div>'.repeat(n)}</div>`;
+      }
+      if (s.type === "bullets") return '<div class="b"><div class="l" style="width:85%"></div></div><div class="b"><div class="l" style="width:70%"></div></div>';
+      return '<div class="l" style="width:95%"></div><div class="l" style="width:70%"></div>';
+    };
+    const larguras = [55, 45, 38, 50, 42, 48, 36];
+    return `<div class="paper"><div class="t"></div>${secoes.slice(0, 6).map((s, i) => `<div class="h" style="width:${larguras[i % larguras.length]}%"></div>${corpo(s)}`).join("")}</div>`;
+  }
+
+  function renderGaleria() {
+    const lista = opcoes();
+    const n = modelosDoProjeto().modelos.length;
+    $("n-modelos").textContent = `${n} de ${LIMITE_MODELOS}`;
+    $("galeria").innerHTML = lista.length ? lista.map((o) => {
+      const ativo = o.id === escolha;
+      return `<div data-escolha="${esc(o.id)}" role="button" tabindex="0" class="w-28 cursor-pointer ${ativo ? "sel" : ""}">
+        <div class="relative rounded-md border-2 p-0.5 transition ${ativo ? "border-info" : "hover:border-base-content/30 border-transparent"}">
+          ${miniatura(o.secoes || [])}
+          ${ativo ? `<span class="bg-info text-info-content absolute -right-2.5 -top-2.5 inline-flex h-6 w-6 items-center justify-center rounded-full shadow">${ICON.check}</span>` : ""}
+          ${ativo && o.secoes ? botaoOlho() : ""}
+        </div>
+        <div class="mt-2 flex items-start gap-1">
+          <div class="min-w-0 flex-1">
+            <div class="text-sm leading-tight ${ativo ? "font-semibold" : "font-medium"}">${esc(o.nome)}</div>
+            ${o.selo ? `<div class="${o.id === TEMP ? "text-warning" : "text-info"} text-xs">${esc(o.selo)}</div>` : ""}
+          </div>
+          <button type="button" data-menu="${esc(o.id)}" class="btn btn-ghost btn-xs btn-square -mr-1 -mt-0.5 text-base" title="Opções" aria-label="Opções de ${esc(o.nome)}" aria-haspopup="menu">⋯</button>
+        </div>
+      </div>`;
+    }).join("") : `<div class="border-base-content/20 text-base-content/60 flex w-full items-center justify-center rounded-md border border-dashed px-6 py-10 text-center text-sm">Nenhum modelo neste projeto. Clique em <b class="text-base-content mx-1">+ Novo modelo</b> para criar um.</div>`;
+  }
+
+  // ------------------------------------------------------ ⋯ menu and "+ Novo modelo" menu
+  // One popover for both, drawn next to the button that opened it.
+  function abrirMenu(ancora, html) {
+    const m = $("menu-modelo");
+    m.innerHTML = html;
+    if (!m.matches(":popover-open")) m.showPopover();
+    const r = ancora.getBoundingClientRect();
+    const w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = `${Math.min(Math.max(8, r.left), innerWidth - w - 8)}px`;
+    m.style.top = `${r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - h - 4) : r.bottom + 4}px`;
+    m.querySelector("button:not([disabled])")?.focus();
+  }
+  const fecharMenu = () => { const m = $("menu-modelo"); if (m.matches(":popover-open")) m.hidePopover(); };
+  const itemMenu = (acao, rotulo, { id = "", perigo = false, off = false } = {}) =>
+    `<li><button type="button" data-acao="${acao}" data-id="${esc(id)}" ${off ? "disabled" : ""} class="${perigo ? "text-error" : ""} ${off ? "opacity-40" : ""}">${rotulo}</button></li>`;
+
+  function menuDoModelo(id) {
+    const o = opcoes().find((x) => x.id === id);
+    if (!o) return "";
+    let itens;
+    if (id === TEMP) itens = [itemMenu("editar", "Editar", { id }), itemMenu("descartar", "Descartar", { id, perigo: true })];
+    else itens = [
+      ...(o.template ? [] : [itemMenu("editar", "Editar", { id })]),
+      o.padrao ? itemMenu("tirar-padrao", "Deixar de ser o padrão", { id }) : itemMenu("padrao", "★ Definir como padrão", { id }),
+      itemMenu("excluir", "Excluir", { id, perigo: true }),
+    ];
+    return `<div class="text-base-content/60 truncate px-3 pb-1 pt-1 text-xs">${esc(o.nome)}</div><ul class="menu w-full p-0">${itens.join("")}</ul>`;
+  }
+  function confirmarExclusao(id) {
+    const o = opcoes().find((x) => x.id === id);
+    return `<div class="p-2 text-sm">
+      <div class="font-semibold">Excluir “${esc(o?.nome)}”?</div>
+      <p class="text-base-content/70 mt-1 text-xs">Sai da galeria deste projeto. As atas já geradas com ele continuam na lista.</p>
+      <div class="mt-3 flex justify-end gap-2">
+        <button type="button" class="btn btn-sm" data-acao="cancelar">Cancelar</button>
+        <button type="button" class="btn btn-sm btn-error" data-acao="confirmar-excluir" data-id="${esc(id)}">Excluir</button>
+      </div></div>`;
+  }
+  function menuNovo() {
+    const { modelos } = modelosDoProjeto();
+    const cheio = modelos.length >= LIMITE_MODELOS;
+    return `${cheio ? `<div class="bg-warning/15 text-warning mb-2 rounded px-3 py-2 text-xs">Limite de ${LIMITE_MODELOS} modelos atingido. Exclua um para salvar outro; dá para descrever um e usar só nesta reunião.</div>` : ""}
+      <ul class="menu w-full p-0">
+        ${itemMenu("do-zero", "✎ Descrever do zero")}
+        ${itemMenu("importar", "📄 Importar de uma ata (.docx)")}
+        ${modelos.some((m) => m.laboratorio === "daily") ? "" : itemMenu("add-daily", "↺ Daily (modelo de teste)", { off: cheio })}
+      </ul>`;
+  }
+
+  $("novo-modelo").addEventListener("click", (e) => abrirMenu(e.currentTarget, menuNovo()));
+
+  $("menu-modelo").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-acao]"); if (!b || b.disabled) return;
+    const id = b.dataset.id;
+    const dados = modelosDoProjeto();
+    const gravar = () => { const falha = salvarModelos(dados); if (falha) toast(`O navegador não deixou salvar (${falha.name}).`, "error"); return !falha; };
+    switch (b.dataset.acao) {
+      case "excluir": return abrirMenu(b, confirmarExclusao(id));
+      case "cancelar": return fecharMenu();
+      case "confirmar-excluir": {
+        const nome = opcoes().find((x) => x.id === id)?.nome;
+        dados.modelos = dados.modelos.filter((m) => m.id !== id);
+        if (dados.padrao === id) dados.padrao = null;
+        if (!gravar()) return;
+        if (escolha === id) escolha = escolhaInicial();
+        fecharMenu(); onModelChange();
+        return toast(`“${nome}” foi excluído deste projeto.`, "success");
+      }
+      case "padrao": case "tirar-padrao":
+        dados.padrao = b.dataset.acao === "padrao" ? id : null;
+        if (!gravar()) return;
+        fecharMenu(); renderGaleria(); return;
+      case "editar": fecharMenu();
+        return id === TEMP ? abrirEditor(temporario, { temp: true }) : abrirEditor(dados.modelos.find((m) => m.id === id), { salvo: id });
+      case "descartar":
+        temporario = null; if (escolha === TEMP) escolha = escolhaInicial();
+        fecharMenu(); return onModelChange();
+      case "do-zero": fecharMenu(); return abrirEditor(null, null);
+      case "importar": fecharMenu(); return escolherWord("novo");
+      case "add-daily": {
+        dados.modelos.push({ id: "pronto-daily", laboratorio: "daily" });
+        if (!gravar()) return;
+        escolha = "pronto-daily";
+        fecharMenu(); return onModelChange();
+      }
+    }
+  });
+
+  // Titles found in an own Word file are often in capitals; show them like the others.
+  const legivel = (t) => (t === t.toUpperCase() ? t.charAt(0) + t.slice(1).toLowerCase() : t);
+
+  function renderChips() {
+    const secoes = opcaoAtual()?.secoes || [];
+    $("chips").innerHTML = secoes.length
+      ? secoes.map((s) => `<span class="bg-base-300 rounded px-2 py-1 text-xs">${esc(legivel(s.title))}${s.type === "table" ? " (tabela)" : ""}</span>`).join("")
+      : '<span class="text-base-content/60 text-xs">—</span>';
+    if (previaAberta && secoes.length) mostrarPrevia(); else fecharPrevia();
+  }
+
+  $("galeria").addEventListener("click", (e) => {
+    if (e.target.closest("[data-previa]")) return alternarPrevia();
+    const menu = e.target.closest("[data-menu]");
+    if (menu) return abrirMenu(menu, menuDoModelo(menu.dataset.menu));
+    const card = e.target.closest("[data-escolha]");
+    if (card) escolher(card.dataset.escolha);
+  });
+  $("galeria").addEventListener("keydown", (e) => {
+    if (e.target.closest("button")) return; // the eye and ⋯ are real buttons: Enter/Space already click them
+    const card = e.target.closest("[data-escolha]");
+    if (card && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); escolher(card.dataset.escolha); }
+  });
+
+  function escolher(id) {
+    escolha = id;
+    onModelChange();
+  }
+
+  function onModelChange() {
+    if (!opcaoAtual()) escolha = escolhaInicial();
+    renderGaleria();
+    renderChips();
+    sugerirTitulo();
+  }
+
+  // ------------------------------------------------------ preview
+  function paginaGrande(secoes) {
+    return `<div class="pagina"><div style="text-align:center;font-weight:700;letter-spacing:.05em">ATA DE REUNIÃO</div>${
+      secoes.map((s) => `<div class="h">${esc(s.title)}${s.title_en ? ` / <i>${esc(s.title_en)}</i>` : ""}</div>${
+        s.type === "table" || s.type === "record"
+          ? `<table><tr>${(s.columns || s.fields || [{ label: "" }, { label: "" }]).map((c) => `<th>${esc(c.label)}${c.label_en ? `<br><i>${esc(c.label_en)}</i>` : ""}</th>`).join("")}</tr><tr>${(s.columns || s.fields || [{}, {}]).map(() => "<td></td>").join("")}</tr></table>`
+          : s.type === "bullets" ? '<div class="l" style="width:85%"></div><div class="l" style="width:70%"></div>'
+          : '<div class="l"></div><div class="l" style="width:75%"></div>'
+      }`).join("")}</div>`;
+  }
+  let previaAberta = false;
+  // Eye button on the chosen model's thumbnail: open eye shows the preview, crossed eye hides it.
+  function botaoOlho() {
+    const rotulo = previaAberta ? "Ocultar prévia" : "Ver prévia";
+    return `<button type="button" data-previa class="btn btn-circle btn-xs bg-base-100 border-base-300 text-base-content absolute -bottom-2.5 -right-2.5 h-7 w-7 shadow" title="${rotulo}" aria-label="${rotulo}" aria-pressed="${previaAberta}">${previaAberta ? ICON.olhoFechado : ICON.olho}</button>`;
+  }
+  function atualizarOlho() {
+    const b = $("galeria").querySelector("[data-previa]");
+    if (b) b.outerHTML = botaoOlho();
+  }
+  function alternarPrevia() {
+    if (previaAberta) { previaAberta = false; return fecharPrevia(); }
+    mostrarPrevia();
+    $("previa").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  function mostrarPrevia() {
+    const o = opcaoAtual();
+    if (!o?.secoes) return fecharPrevia();
+    previaAberta = true;
+    $("previa-nome").textContent = o.nome;
+    $("previa-desc").textContent = o.desc || o.secoes.map((s) => s.title).join(" · ");
+    // An own Word model shows the Word itself; the others, a drawing of their sections.
+    if (o.custom?.base_docx) {
+      $("previa-pagina").className = "previa-word mx-auto max-h-96 overflow-auto";
+      renderPreviaDocx($("previa-pagina"), o.custom.base_docx, o.custom.sections.map((s) => s.key));
+    } else {
+      $("previa-pagina").className = "mx-auto max-w-2xl";
+      $("previa-pagina").innerHTML = paginaGrande(o.secoes);
+    }
+    $("previa").classList.remove("hidden");
+    atualizarOlho();
+  }
+  function fecharPrevia() {
+    $("previa").classList.add("hidden");
+    atualizarOlho();
+  }
+  $("fechar-previa").addEventListener("click", () => { previaAberta = false; fecharPrevia(); });
+
+  // ------------------------------------------------------ "Personalizar modelo" view
+  const TIPOS = [["paragraph", "Parágrafo"], ["bullets", "Lista"], ["topics", "Tópicos"], ["table", "Tabela"]];
+  const EXEMPLOS = { paragraph: "Ex.: em até 3 frases", bullets: "Ex.: uma decisão por item", topics: "Ex.: um tópico por assunto", table: "Ex.: sem prazo dito, escreva \"a definir\"" };
+  const chaveDe = (texto, usadas = []) => {
+    let base = texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    if (!/^[a-z]/.test(base)) base = base ? `secao_${base}` : "secao";
+    let k = base;
+    for (let n = 2; usadas.includes(k); n++) k = `${base}_${n}`;
+    return k;
+  };
+
+  function mostrarTela(qual) {
+    $("form").classList.toggle("hidden", qual !== "registrar");
+    $("personalizar").classList.toggle("hidden", qual !== "personalizar");
+    $("personalizar").classList.toggle("flex", qual === "personalizar");
+  }
+
+  // base: the model to start from (null = blank). origem: {salvo: id} editing a saved model,
+  // {temp: true} editing the unsaved one, null for a new model.
+  function abrirEditor(base, origem) {
+    editando = origem;
+    const { id, ...resto } = base || {};
+    rascunho = clone(base ? resto : { name: "", tone: "", descricao: "", sections: [] });
+    rascunho.sections = rascunho.sections || [];
+    rascunho.descricao = rascunho.descricao || rascunho.instructions || "";
+    // Own Word model: its sections come from the file; no description, no "Transformar", no "+ Seção".
+    const word = !!rascunho.base_docx;
+    $("bloco-word").classList.toggle("hidden", !word);
+    ["bloco-descricao", "transformar", "add-secao"].forEach((x) => $(x).classList.toggle("hidden", word));
+    $("secoes-cabecalho").classList.toggle("lg:grid", !word);
+    if (word) renderPreviaDocx($("word-previa"), rascunho.base_docx, rascunho.secoesWord.filter((s) => s.usar).map((s) => s.key));
+    $("m-texto").value = rascunho.descricao;
+    mostrarTom(tomDe(rascunho.tone));
+    $("m-nome").value = rascunho.name || "";
+    // Saving: on for a saved model (overwrites it) and for a new one while there is room; off for the unsaved one.
+    const cheio = modelosDoProjeto().modelos.length >= LIMITE_MODELOS;
+    const podeSalvar = !!origem?.salvo || !cheio;
+    $("salvar-projeto").disabled = !podeSalvar;
+    $("salvar-projeto").checked = podeSalvar && !origem?.temp;
+    $("salvar-rotulo").textContent = origem?.salvo ? "Salvar as alterações neste modelo" : "Salvar nos modelos do projeto";
+    $("salvar-dica").textContent = !podeSalvar
+      ? `Limite de ${LIMITE_MODELOS} modelos atingido: este será usado só nesta reunião.`
+      : origem?.salvo ? "Desmarcado, as mudanças valem só para esta reunião." : "Desmarcado, o modelo vale só para esta reunião.";
+    $("editor-erro").textContent = "";
+    renderSecoes();
+    renderEstilos();
+    mostrarTela("personalizar");
+  }
+
+  // ---- tone: Formal and Informal send a fixed phrase as `tone`; Personalizado sends the free text.
+  // A model saved with one of the two phrases (or none: the API writes formally) opens on that option.
+  const TOM = { formal: "Formal e objetivo, em 3ª pessoa", informal: "Informal e direto, em linguagem simples" };
+  function tomDe(tone) {
+    const t = (tone || "").trim();
+    if (!t || t === TOM.formal) return "formal";
+    return t === TOM.informal ? "informal" : "personalizado";
+  }
+  function mostrarTom(tipo) {
+    document.querySelector(`input[name="tom"][value="${tipo}"]`).checked = true;
+    $("tom-personalizado").classList.toggle("hidden", tipo !== "personalizado");
+    $("m-tom").value = tipo === "personalizado" ? rascunho.tone || "" : "";
+  }
+  $("tons").addEventListener("change", (e) => {
+    if (e.target.name !== "tom") return;
+    const tipo = e.target.value;
+    $("tom-personalizado").classList.toggle("hidden", tipo !== "personalizado");
+    rascunho.tone = tipo === "personalizado" ? $("m-tom").value : TOM[tipo];
+    if (tipo === "personalizado") { renderEstilos(); $("m-tom").focus(); }
+  });
+
+  // ---- custom tone: phrases the buttons write into (or erase from) the free text field
+  // Each group is either a pair of opposites (choosing one swaps the other) or a single phrase.
+  const ESTILOS = [
+    [["3ª pessoa", "em 3ª pessoa"], ["1ª do plural (“decidimos…”)", "em 1ª pessoa do plural"]],
+    [["Resumida", "resumida"], ["Detalhada", "detalhada"]],
+    [["Dizer quem falou", "dizendo quem falou cada coisa"]],
+    [["Frases curtas", "com frases curtas"]],
+    [["Sem opinião de quem redige", "sem opinião de quem redige"]],
+  ];
+  const SEP = "[\\s,.;:]";
+  const frasePattern = (frase) => new RegExp(`(^|${SEP})${frase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|${SEP})`, "gi");
+  const temFrase = (texto, frase) => frasePattern(frase).test(texto);
+  const arrumar = (t) => t.replace(/\s+/g, " ").replace(/\s+([,.;:])/g, "$1").replace(/([,;:])(\s*[,;:])+/g, "$1")
+    .replace(/^[\s,.;:]+/, "").replace(/[\s,;:]+$/, "").trim();
+  const maiuscula = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  function alternarEstilo(frase) {
+    let t = $("m-tom").value;
+    if (temFrase(t, frase)) {
+      t = arrumar(t.replace(frasePattern(frase), "$1"));
+    } else {
+      ESTILOS.find((g) => g.some(([, f]) => f === frase)).forEach(([, f]) => { t = t.replace(frasePattern(f), "$1"); });
+      t = arrumar(t);
+      t = t ? `${t.replace(/\.+$/, "")}, ${frase}` : frase;
+    }
+    $("m-tom").value = maiuscula(t);
+    rascunho.tone = $("m-tom").value;
+    renderEstilos();
+  }
+  function renderEstilos() {
+    const t = $("m-tom").value;
+    $("estilos").innerHTML = ESTILOS.map((g) => `<div class="join">${g.map(([rotulo, frase]) => {
+      const on = temFrase(t, frase);
+      return `<button type="button" class="btn btn-xs join-item ${on ? "btn-info" : "btn-outline"}" data-estilo="${esc(frase)}" aria-pressed="${on}">${esc(rotulo)}</button>`;
+    }).join("")}</div>`).join("");
+  }
+  $("estilos").addEventListener("click", (e) => { const b = e.target.closest("[data-estilo]"); if (b) alternarEstilo(b.dataset.estilo); });
+
+  function renderSecoes() {
+    if (rascunho.base_docx) return renderSecoesWord();
+    const secoes = rascunho.sections;
+    $("n-secoes").textContent = `(${secoes.length})`;
+    $("secoes-vazio").classList.toggle("hidden", secoes.length > 0);
+    $("secoes").innerHTML = secoes.map((s, i) => `
+      <div>
+        <div class="grid grid-cols-[1.5rem_1fr] items-center gap-2 lg:grid-cols-[1.5rem_1.6fr_1fr_3fr_auto]">
+          <span class="text-base-content/60 text-center text-sm">${i + 1}</span>
+          <div class="flex flex-col gap-1">
+            <input type="text" class="input input-bordered input-sm w-full" data-i="${i}" data-f="title" value="${esc(s.title)}" placeholder="Ex.: Decisões">
+            <input type="text" class="input input-bordered input-xs w-full italic" data-i="${i}" data-f="title_en" value="${esc(s.title_en || "")}" placeholder="Em inglês (preenchido ao usar)" aria-label="Título em inglês">
+          </div>
+          <select class="select select-bordered select-sm col-start-2 w-full lg:col-start-auto" data-i="${i}" data-f="type">${TIPOS.map(([v, r]) => `<option value="${v}" ${v === s.type ? "selected" : ""}>${r}</option>`).join("")}</select>
+          <input type="text" class="input input-bordered input-sm col-start-2 w-full lg:col-start-auto" data-i="${i}" data-f="instructions" value="${esc(s.instructions)}" placeholder="${esc(EXEMPLOS[s.type] || "")}">
+          <div class="join col-start-2 lg:col-start-auto">
+            <button type="button" class="btn btn-sm btn-outline join-item" data-mover="${i}" data-passo="-1" ${i === 0 ? "disabled" : ""} aria-label="Subir">↑</button>
+            <button type="button" class="btn btn-sm btn-outline join-item" data-mover="${i}" data-passo="1" ${i === secoes.length - 1 ? "disabled" : ""} aria-label="Descer">↓</button>
+            <button type="button" class="btn btn-sm btn-outline join-item" data-remover="${i}" aria-label="Remover">✕</button>
+          </div>
+        </div>
+        ${s.type === "table" ? `<div class="mt-2 flex flex-wrap items-center gap-2 pl-8 text-sm">
+          <span class="text-base-content/60 mr-1">Colunas:</span>
+          ${(s.columns || []).map((c, ci) => `<span class="bg-base-300 inline-flex items-center gap-2 rounded px-2 py-1 text-xs">${esc(c.label)}${c.label_en ? ` <i class="opacity-60">${esc(c.label_en)}</i>` : ""}<button type="button" class="opacity-60 hover:opacity-100" data-tirar-coluna="${i}" data-c="${ci}" aria-label="Remover coluna">✕</button></span>`).join("")}
+          <input type="text" class="input input-xs border-info/50 text-info w-28 border-dashed" data-nova-coluna="${i}" placeholder="+ Coluna">
+        </div>` : ""}
+      </div>`).join("");
+  }
+
+  // ---- own Word model ("Importar de uma ata"): POST /minutes/templates/docx (contract 3.8)
+  // The sections are the ones found in the file, in its order: only which ones the AI fills and the
+  // instructions can change. An unticked section stays in the Word exactly as it is.
+  const NOME_TIPO = Object.fromEntries(TIPOS);
+  function renderSecoesWord() {
+    const lista = rascunho.secoesWord;
+    $("n-secoes").textContent = `(${lista.filter((s) => s.usar).length} de ${lista.length} encontradas no seu Word)`;
+    $("secoes-vazio").classList.add("hidden");
+    $("secoes").innerHTML = lista.map((s, i) => `
+      <div class="border-base-300 rounded-md border px-3 py-2 ${s.usar ? "" : "opacity-60"}">
+        <div class="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 lg:grid-cols-[auto_1.3fr_1.2fr_2.5fr]">
+          <input type="checkbox" class="checkbox checkbox-sm checkbox-info" data-usar="${i}" ${s.usar ? "checked" : ""} aria-label="A IA preenche ${esc(s.title)}">
+          <span class="font-medium">${esc(legivel(s.title))}</span>
+          <span class="text-base-content/60 col-start-2 text-xs lg:col-start-auto">${esc(NOME_TIPO[s.type] || s.type)}${s.columns ? `: ${esc(s.columns.map((c) => c.label).join(" | "))}` : ""}</span>
+          <input type="text" class="input input-bordered input-sm col-start-2 w-full lg:col-start-auto" data-wi="${i}" value="${esc(s.instructions || "")}" placeholder="Instruções para a IA (opcional)" ${s.usar ? "" : "disabled"}>
+        </div>
+        ${s.usar ? "" : '<div class="text-base-content/60 mt-1 pl-8 text-xs">Fica como está no seu Word.</div>'}
+      </div>`).join("");
+  }
+
+  // Draws a .docx (an own Word with « » where the minutes go) inside `box`. The latest call wins.
+  const previaSeq = new WeakMap();
+  async function renderPreviaDocx(box, baseId, keys) {
+    const seq = (previaSeq.get(box) || 0) + 1;
+    previaSeq.set(box, seq);
+    box.classList.add("previa-word");
+    box.innerHTML = '<div class="flex justify-center py-10"><span class="loading loading-spinner loading-md"></span></div>';
+    try {
+      const res = await authFetch(`/minutes/templates/docx/${baseId}/preview?sections=${encodeURIComponent(keys.join(","))}`);
+      if (res.status === 404) throw new Error("O Word deste modelo não está mais no servidor. Edite o modelo e envie o Word de novo.");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      if (previaSeq.get(box) !== seq) return;
+      box.innerHTML = "";
+      await docx.renderAsync(blob, box, undefined, { className: "docx", inWrapper: true, breakPages: true });
+    } catch (err) {
+      if (previaSeq.get(box) === seq) box.innerHTML = `<p class="text-error p-4 text-sm">${esc(err.message)}</p>`;
+    }
+  }
+  let previaTimer = null;
+  const atualizarPreviaWord = () => {
+    clearTimeout(previaTimer);
+    previaTimer = setTimeout(() => renderPreviaDocx($("word-previa"), rascunho.base_docx, rascunho.secoesWord.filter((s) => s.usar).map((s) => s.key)), 400);
+  };
+
+  // The server explains in English; the person reads it in Portuguese.
+  function erroDoWord(status, detail) {
+    if (status === 413) return "O arquivo passa de 5 MB.";
+    if (/not a \.docx/.test(detail)) return "Envie um arquivo .docx (Word 2007 ou mais novo). Arquivos .doc antigos e PDF não servem.";
+    if (/no section/.test(detail)) return "Não encontrei seções nesse Word. Escreva {{Nome da seção}} sozinho na linha onde cada seção deve entrar (ou na primeira célula da linha de uma tabela) e envie de novo.";
+    if (/could not be opened/.test(detail)) return "Não consegui abrir esse arquivo como Word.";
+    return detail || `HTTP ${status}`;
+  }
+  async function enviarWord(arquivo) {
+    const fd = new FormData();
+    fd.append("file", arquivo);
+    const res = await authFetch("/minutes/templates/docx", { method: "POST", body: fd });
+    const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+    if (!res.ok) throw new Error(erroDoWord(res.status, typeof data?.detail === "string" ? data.detail : describeError(res.status, data)));
+    return data;
+  }
+  // "novo": a new model from the file; "trocar": a new version of the file for the model being edited.
+  function escolherWord(alvo) {
+    const input = $("arquivo-word");
+    input.value = "";
+    input.dataset.alvo = alvo;
+    input.click();
+  }
+  $("arquivo-word").addEventListener("change", async (e) => {
+    const arquivo = e.target.files[0];
+    if (!arquivo) return;
+    const alvo = e.target.dataset.alvo;
+    toast(`Lendo “${arquivo.name}”…`);
+    try {
+      const data = await enviarWord(arquivo);
+      const secoes = data.custom.sections.map((s) => ({ ...s, instructions: "", usar: true }));
+      if (alvo === "trocar" && rascunho?.base_docx) {
+        // Keeps what was chosen for the sections that are still in the new version.
+        const antes = Object.fromEntries(rascunho.secoesWord.map((s) => [s.key, s]));
+        secoes.forEach((s) => { if (antes[s.key]) { s.usar = antes[s.key].usar; s.instructions = antes[s.key].instructions; } });
+        rascunho.base_docx = data.base_docx;
+        rascunho.secoesWord = secoes;
+        renderSecoes();
+        atualizarPreviaWord();
+      } else {
+        abrirEditor({ name: data.custom.name, tone: "", descricao: "", base_docx: data.base_docx, secoesWord: secoes, sections: [] }, null);
+      }
+      toast(`${data.sections.length} ${data.sections.length === 1 ? "seção encontrada" : "seções encontradas"} no seu Word. Confira na prévia.`, "success");
+    } catch (err) {
+      if (alvo === "trocar") $("editor-erro").textContent = err.message; else toast(err.message, "error");
+    }
+  });
+  $("word-trocar").addEventListener("click", () => escolherWord("trocar"));
+
+  function setSection(i, field, value) {
+    const s = rascunho.sections[i];
+    if (field === "title") {
+      s.title = value;
+      if (s.en_auto && s.title_en) {
+        s.title_en = "";
+        const en = document.querySelector(`[data-i="${i}"][data-f="title_en"]`);
+        if (en) en.value = "";
+      }
+      s.key = chaveDe(value || `secao ${i + 1}`, rascunho.sections.filter((_, j) => j !== i).map((x) => x.key));
+    } else if (field === "title_en") {
+      s.title_en = value;
+      s.en_auto = false; // typed by the person: kept even if the Portuguese changes
+    } else if (field === "type") {
+      s.type = value;
+      if (value === "table" && !s.columns) s.columns = [{ key: "item", label: "Item" }, { key: "detalhe", label: "Detalhe" }];
+      if (value !== "table") delete s.columns;
+      renderSecoes();
+    } else {
+      s[field] = value;
+    }
+  }
+  function adicionarColuna(i, label) {
+    const s = rascunho.sections[i];
+    label = label.trim();
+    if (!label) return;
+    s.columns = s.columns || [];
+    s.columns.push({ key: chaveDe(label, s.columns.map((c) => c.key)), label });
+    renderSecoes();
+    document.querySelector(`[data-nova-coluna="${i}"]`)?.focus();
+  }
+  $("secoes").addEventListener("input", (e) => {
+    const t = e.target;
+    if (t.dataset.wi !== undefined) rascunho.secoesWord[+t.dataset.wi].instructions = t.value;
+    else if (t.dataset.f && t.dataset.f !== "type") setSection(+t.dataset.i, t.dataset.f, t.value);
+  });
+  $("secoes").addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.dataset.usar !== undefined) {
+      rascunho.secoesWord[+t.dataset.usar].usar = t.checked;
+      renderSecoesWord();
+      atualizarPreviaWord();
+      return;
+    }
+    if (t.dataset.f === "type") setSection(+t.dataset.i, "type", t.value);
+    if (t.dataset.novaColuna !== undefined) adicionarColuna(+t.dataset.novaColuna, t.value);
+  });
+  $("secoes").addEventListener("keydown", (e) => {
+    const t = e.target;
+    if (t.dataset.novaColuna !== undefined && (e.key === "Enter" || e.key === ",")) { e.preventDefault(); adicionarColuna(+t.dataset.novaColuna, t.value); }
+  });
+  $("secoes").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    const s = rascunho.sections;
+    if (b.dataset.mover !== undefined) { const i = +b.dataset.mover, j = i + +b.dataset.passo; [s[i], s[j]] = [s[j], s[i]]; renderSecoes(); }
+    if (b.dataset.remover !== undefined) { s.splice(+b.dataset.remover, 1); renderSecoes(); }
+    if (b.dataset.tirarColuna !== undefined) {
+      const cols = s[+b.dataset.tirarColuna].columns;
+      if (cols.length > 1) { cols.splice(+b.dataset.c, 1); renderSecoes(); } else $("editor-erro").textContent = "Uma tabela precisa de pelo menos uma coluna.";
+    }
+  });
+  $("add-secao").addEventListener("click", () => {
+    const s = rascunho.sections;
+    if (s.length >= 15) return;
+    const title = `Seção ${s.length + 1}`;
+    s.push({ key: chaveDe(title, s.map((x) => x.key)), title, type: "bullets", instructions: "" });
+    renderSecoes();
+    document.querySelector(`[data-i="${s.length - 1}"][data-f="title"]`)?.select();
+  });
+  document.querySelectorAll("[data-frase]").forEach((b) => b.addEventListener("click", () => {
+    const t = $("m-texto");
+    t.value = `${t.value.trim()} ${b.dataset.frase}`.trim();
+    rascunho.descricao = t.value;
+  }));
+  $("m-texto").addEventListener("input", (e) => { rascunho.descricao = e.target.value; });
+  $("m-tom").addEventListener("input", (e) => { rascunho.tone = e.target.value; renderEstilos(); });
+  $("m-nome").addEventListener("input", (e) => { rascunho.name = e.target.value; });
+
+  // "Transformar em seções": POST /minutes/templates/draft (contract 3.7)
+  $("transformar").addEventListener("click", async () => {
+    const descricao = (rascunho.descricao || "").trim();
+    if (descricao.length < 10) { $("editor-erro").textContent = "Descreva a ata com pelo menos uma frase."; return; }
+    const btn = $("transformar");
+    btn.disabled = true; btn.innerHTML = '<span class="loading loading-spinner loading-xs"></span> Transformando…';
+    $("editor-erro").textContent = "";
+    try {
+      const { custom } = await postJson("/minutes/templates/draft", { description: descricao, name: rascunho.name || undefined, tone: rascunho.tone || undefined });
+      rascunho.sections = (custom.sections || []).map((s) => ({ ...s, en_auto: true }));
+      if (!rascunho.name && custom.name) { rascunho.name = custom.name; $("m-nome").value = custom.name; }
+      renderSecoes();
+      toast("Seções propostas pela IA. Revise antes de usar.", "success");
+    } catch (err) {
+      $("editor-erro").textContent = err.message;
+    } finally {
+      btn.disabled = false; btn.textContent = "✦ Transformar em seções";
+    }
+  });
+
+  // The API needs non-empty instructions in each section: an empty one gets a neutral default.
+  const secoesParaApi = (secoes) => secoes.map((s) => ({
+    key: s.key, title: s.title, type: s.type,
+    instructions: (s.instructions || "").trim() || `O que foi dito sobre ${s.title.toLowerCase()}.`,
+    ...((s.title_en || "").trim() ? { title_en: s.title_en.trim() } : {}),
+    ...(s.type === "table" ? { columns: s.columns.map(({ key, label, label_en }) => ({ key, label, ...(label_en ? { label_en } : {}) })) } : {}),
+  }));
+
+  // The minutes show every title in Portuguese and English: what the person typed without English
+  // gets it here, in one call (glossary first, then the AI). Without it, that title shows in Portuguese only.
+  async function traduzirFaltantes(secoes) {
+    const faltando = [];
+    secoes.forEach((s) => {
+      if (!(s.title_en || "").trim()) faltando.push([s, "title_en", s.title]);
+      (s.columns || []).forEach((c) => { if (!(c.label_en || "").trim()) faltando.push([c, "label_en", c.label]); });
+    });
+    if (!faltando.length) return;
+    try {
+      const { translations } = await postJson("/minutes/templates/translate", { texts: faltando.map((f) => f[2]) });
+      faltando.forEach(([alvo, campo], i) => { alvo[campo] = translations[i]; if (campo === "title_en") alvo.en_auto = true; });
+    } catch {
+      toast("Não consegui pôr os títulos em inglês agora: essas seções saem só em português. Dá para escrever o inglês no editor.", "error");
+    }
+  }
+
+  $("usar-modelo").addEventListener("click", async () => {
+    const r = rascunho;
+    const word = !!r.base_docx;
+    const secoes = word ? r.secoesWord.filter((s) => s.usar) : r.sections.filter((s) => s.title.trim());
+    const descricao = word ? "" : (r.descricao || "").trim();
+    const salvar = $("salvar-projeto").checked;
+    if (word && !secoes.length) { $("editor-erro").textContent = "Marque pelo menos uma seção para a IA preencher."; return; }
+    if (!secoes.length && descricao.length < 10) { $("editor-erro").textContent = "Descreva a ata ou monte pelo menos uma seção."; return; }
+    if (salvar && !(r.name || "").trim()) { $("editor-erro").textContent = "Dê um nome ao modelo para salvar no projeto."; $("m-nome").focus(); return; }
+    // The own Word keeps its own titles; the other models get their English before saving.
+    if (!word && secoes.length) {
+      const btn = $("usar-modelo");
+      btn.disabled = true;
+      btn.innerHTML = '<span class="loading loading-spinner loading-xs"></span> Pondo os títulos em inglês…';
+      await traduzirFaltantes(secoes);
+      btn.disabled = false;
+      btn.textContent = "Usar este modelo";
+    }
+    // With sections, they are the model and the text stays only as the description; without, the text is the model.
+    const novo = { name: (r.name || "").trim() || undefined, tone: (r.tone || "").trim() || undefined, descricao };
+    if (secoes.length) novo.sections = secoesParaApi(secoes); else novo.instructions = descricao;
+    // An own Word model also keeps every section found in the file (ticked or not), to edit it later.
+    if (word) Object.assign(novo, { base_docx: r.base_docx, secoesWord: clone(r.secoesWord) });
+    if (salvar) {
+      const dados = modelosDoProjeto();
+      const id = editando?.salvo || novoId();
+      const i = dados.modelos.findIndex((m) => m.id === id);
+      if (i >= 0) dados.modelos[i] = { id, ...novo };
+      else if (dados.modelos.length >= LIMITE_MODELOS) { $("editor-erro").textContent = `O projeto já tem ${LIMITE_MODELOS} modelos. Exclua um ou desmarque "Salvar".`; return; }
+      else dados.modelos.push({ id, ...novo });
+      if (!dados.padrao) dados.padrao = id; // the first model of the project becomes its default
+      const falha = salvarModelos(dados);
+      if (falha || !modelosDoProjeto().modelos.some((m) => m.id === id)) {
+        $("editor-erro").textContent = `O navegador não deixou salvar o modelo (${falha?.name || "localStorage indisponível"}: ${falha?.message || "nada foi gravado"}). Verifique se o Chrome permite que localhost guarde dados.`;
+        return;
+      }
+      if (editando?.temp) temporario = null; // the unsaved one became a saved model
+      escolha = id;
+    } else {
+      temporario = novo; escolha = TEMP;
+    }
+    mostrarTela("registrar");
+    onModelChange();
+  });
+  document.querySelectorAll("[data-voltar]").forEach((b) => b.addEventListener("click", () => mostrarTela("registrar")));
+
+  // ------------------------------------------------- title and last link
+  let tituloEditado = false;
+  function sugerirTitulo() {
+    if (tituloEditado) return;
+    $("titulo").value = `${opcaoAtual()?.nome || "Ata"} – ${hoje()}`;
+  }
+  $("titulo").addEventListener("input", (e) => { tituloEditado = e.target.value.trim() !== ""; });
+
+  function renderUltimoLink() {
+    const ultimo = ultimosLinks()[projeto.id];
+    const btn = $("usar-ultimo-link");
+    btn.classList.toggle("hidden", !ultimo);
+    if (ultimo) { btn.textContent = `Usar o link da reunião de ${ddmm(ultimo.quando)}`; btn.onclick = () => { $("link").value = ultimo.link; }; }
+  }
+
+  // ------------------------------------------------- who is in the meeting
+  // The names are the ones registered in the SGL project (full names), sent as `participants`: the minutes
+  // list them instead of the Teams display names, and the AI uses them to complete names said in the meeting.
+  let marcados = new Set();
+  function renderMembros() {
+    $("membros").innerHTML = SGL.membrosProjeto.map(({ name: nome, funcao }) => {
+      const on = marcados.has(nome);
+      return `<label title="${esc(funcao || "")}" class="flex cursor-pointer items-center gap-3 rounded-md border px-4 py-3 text-sm transition ${on ? "border-info/50 bg-info/10" : "border-base-300 hover:border-base-content/30"}">
+        <input type="checkbox" class="checkbox checkbox-sm checkbox-info" data-membro="${esc(nome)}" ${on ? "checked" : ""}><span class="flex flex-col"><span>${esc(nome)}</span><span class="text-base-content/50 text-xs">${esc(SGL.instituicaoPadrao)}</span></span></label>`;
+    }).join("");
+    $("marcados").textContent = `${marcados.size} de ${projeto.membros.length} marcados`;
+  }
+  $("membros").addEventListener("change", (e) => {
+    const nome = e.target.dataset.membro; if (!nome) return;
+    if (e.target.checked) marcados.add(nome); else marcados.delete(nome);
+    renderMembros();
+  });
+  $("marcar-todos").addEventListener("click", () => { marcados = new Set(projeto.membros); renderMembros(); });
+  $("desmarcar").addEventListener("click", () => { marcados = new Set(); renderMembros(); });
+  // External participants: name and institution typed by hand, one row each.
+  let externos = [];
+  function renderExternos() {
+    $("externos").innerHTML = externos.map((x, i) => `<div class="flex items-center gap-2">
+        <input type="text" class="input input-bordered input-sm flex-1" placeholder="Nome" value="${esc(x.nome)}" data-externo="${i}" data-campo="nome" maxlength="200">
+        <input type="text" class="input input-bordered input-sm w-48" placeholder="Instituição (ex.: Dell)" value="${esc(x.instituicao)}" data-externo="${i}" data-campo="instituicao" maxlength="120">
+        <button type="button" class="btn btn-ghost btn-sm btn-square" data-tirar-externo="${i}" aria-label="Remover">✕</button></div>`).join("");
+  }
+  $("add-externo").addEventListener("click", () => {
+    externos.push({ nome: "", instituicao: "" });
+    renderExternos();
+    $("externos").querySelector(`[data-externo="${externos.length - 1}"][data-campo="nome"]`).focus();
+  });
+  $("externos").addEventListener("input", (e) => {
+    const i = e.target.dataset.externo; if (i === undefined) return;
+    externos[+i][e.target.dataset.campo] = e.target.value;
+  });
+  $("externos").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tirar-externo]"); if (!b) return;
+    externos.splice(+b.dataset.tirarExterno, 1); renderExternos();
+  });
+  // Sent as `participants`: {name, institution}; the minutes show "Nome (Instituição)".
+  const participantes = () => [
+    ...projeto.membros.filter((n) => marcados.has(n)).map((name) => ({ name, institution: SGL.instituicaoPadrao })),
+    ...externos.filter((x) => x.nome.trim()).map((x) => ({ name: x.nome.trim(), ...(x.instituicao.trim() ? { institution: x.instituicao.trim() } : {}) })),
+  ];
+
+  // --------------------------------------------------- opening the dialog
+  function abrirRegistrar() {
+    tituloEditado = false;
+    $("link").value = ""; externos = []; renderExternos();
+    document.querySelector('input[name="idioma"][value="pt"]').checked = true;
+    marcados = new Set(presencas()[projeto.id] || projeto.membros);
+    previaAberta = false;
+    temporario = null;            // an unsaved model lasts one registration
+    escolha = escolhaInicial();   // the project's default (or its first model)
+    mostrarTela("registrar");
+    renderMembros();
+    renderUltimoLink();
+    onModelChange();
+    $("modal-registrar").showModal();
+  }
+  $("abrir-registrar").addEventListener("click", abrirRegistrar);
+  document.querySelectorAll("[data-fechar]").forEach((b) => b.addEventListener("click", () => $("modal-registrar").close()));
+
+  // --------------------------------------------------- building a request
+  const limpo = ({ id, descricao, secoesWord, ...custom }) => custom;
+  function modelBlock() {
+    const o = opcaoAtual();
+    if (!o) return null;
+    return o.template ? { template: o.template } : { template: "custom", custom: limpo(o.custom) };
+  }
+  function header() {
+    return { projeto: projeto.nome }; // date and time come from the recording
+  }
+
+  $("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const titulo = $("titulo").value.trim();
+    const link = $("link").value.trim();
+    if (!titulo) return toast("Dê um título para a ata.", "error");
+    if (!/teams\.(live|microsoft)\.com/i.test(link)) return toast("Use o link de uma reunião do Microsoft Teams.", "error");
+    const block = modelBlock();
+    if (!block) return toast("Escolha um modelo de ata ou crie um em + Novo modelo.", "error");
+    const pessoas = participantes();
+    const language = document.querySelector('input[name="idioma"]:checked')?.value || "pt";
+    const body = { project_id: projeto.id, header: header(), meeting_url: link, language, ...block, ...(pessoas.length ? { participants: pessoas } : {}) };
+    const btn = $("enviar");
+    btn.disabled = true;
+    try {
+      const job = await postJson("/minutes/record-and-generate", body);
+      const salvas = reunioesSalvas();
+      salvas[job.id] = { titulo, autor: USUARIO, participantes: pessoas.map((p) => p.name), nomeModelo: opcaoAtual()?.nome };
+      store.set("sgl-reunioes", salvas);
+      const links = ultimosLinks(); links[projeto.id] = { link, quando: new Date().toISOString() }; store.set("sgl-ultimo-link", links);
+      const p = presencas(); p[projeto.id] = [...marcados]; store.set("sgl-presenca", p);
+      $("modal-registrar").close();
+      pagina = 1;
+      loadAtas();
+      toast('O bot está entrando. Admita o "GravAI Bot" na sala de espera do Teams.', "success");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // ----------------------------------------------------- minutes list
+  // The 7 steps shown in the list: 1 waiting to be let in, 2 recording, 3-6 generating, 7 ready.
+  const POR_PAGINA = 5;
+  // One entry per way a meeting can fail: what the list says, what happened (details) and the
+  // action that matches it. "entrar" sends the bot to the meeting again; "transcrever" and
+  // "gerar" reuse the recording (POST /minutes/jobs/{id}/retry does the right one).
+  const CENARIO = {
+    not_admitted: { msg: "Bot não admitido na reunião", detalhe: "Ninguém admitiu o GravAI Bot na sala de espera do Teams (recusado, a reunião acabou ou passaram 10 minutos). Nada foi gravado.", acao: "entrar" },
+    join_cancelled: { msg: "Entrada na reunião cancelada", detalhe: "A entrada do bot foi cancelada enquanto ele esperava na sala de espera. Nada foi gravado.", acao: "entrar" },
+    join_failed: { msg: "O bot não conseguiu abrir a reunião", detalhe: "O link não abriu a reunião no Teams (link errado, reunião apagada ou Teams fora do ar). Confira o link e envie o bot de novo.", acao: "entrar" },
+    recording_failed: { msg: "Não foi possível capturar o áudio", detalhe: "O bot entrou, mas a gravação parou com erro. Se a reunião ainda estiver acontecendo, dá para enviar o bot de novo.", acao: "entrar" },
+    no_audio: { msg: "Nenhum áudio registrado", detalhe: "O bot esteve na reunião, mas ninguém falou enquanto ele estava lá (ou não havia ninguém). Não há o que transcrever.", acao: null },
+    transcription_failed: { msg: "Erro ao processar a transcrição", detalhe: "A reunião foi gravada, mas a transcrição deu erro. A gravação está guardada: dá para transcrever de novo sem refazer a reunião.", acao: "transcrever" },
+    empty_transcript: { msg: "Nenhuma fala reconhecida", detalhe: "A reunião foi gravada, mas a transcrição não reconheceu nenhuma fala (áudio muito baixo ou só ruído).", acao: "transcrever" },
+    llm_unreachable: { msg: "Não foi possível gerar a ata", detalhe: "O serviço de IA não respondeu. A transcrição está guardada: dá para gerar a ata de novo.", acao: "gerar" },
+    llm_invalid_response: { msg: "Não foi possível gerar a ata", detalhe: "A IA respondeu num formato que não deu para transformar em ata. A transcrição está guardada: dá para gerar a ata de novo.", acao: "gerar" },
+    internal: { msg: "Erro interno no GravAI", detalhe: "Um erro inesperado no GravAI (por exemplo, o servidor reiniciou no meio do processo).", acao: null },
+  };
+  const ACAO = {
+    entrar: { rotulo: "Entrar novamente na reunião", ok: 'O bot está entrando de novo. Admita o "GravAI Bot" na sala de espera do Teams.' },
+    transcrever: { rotulo: "Reprocessar transcrição", ok: "Transcrevendo a gravação de novo." },
+    gerar: { rotulo: "Gerar ata novamente", ok: "Gerando a ata de novo." },
+  };
+  let jobs = [];
+  let pagina = 1;
+  let timer = null;
+
+  function etapa(j) {
+    if (j.status === "done") return { n: 7, rotulo: "Ata disponível" };
+    if (j.status === "queued" || j.status === "failed") return { n: 1, rotulo: "Bot entrando…" };
+    switch (j.stage) {
+      case "joining": return { n: 1, rotulo: "Aguardando admissão" };
+      case "recording": return { n: 2, rotulo: "Gravando", gravando: true };
+      case "waiting": return { n: 3, rotulo: "Na fila para transcrever" };
+      case "transcribing": case "normalizing": return { n: 4, rotulo: "Transcrevendo" };
+      case "generating": return { n: 5, rotulo: "Escrevendo a ata" };
+      case "rendering": return { n: 6, rotulo: "Montando o Word" };
+      default: return { n: 1, rotulo: "Bot entrando…" };
+    }
+  }
+  const barra = (n, gravando) => `<div class="etapas">${[1, 2, 3, 4, 5, 6, 7].map((i) => `<span class="${i < n ? "ok" : i === n ? (gravando ? "rec" : "ok") : ""}"></span>`).join("")}</div>`;
+  const cronometro = (inicio) => {
+    const s = Math.max(0, Math.floor((Date.now() - new Date(inicio).getTime()) / 1000));
+    return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((x) => String(x).padStart(2, "0")).join(":");
+  };
+  const iniciais = (nome) => nome.split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join("").toUpperCase();
+  function avatares(pessoas) {
+    if (!pessoas?.length) return '<span class="text-base-content/40">—</span>';
+    const bolas = pessoas.slice(0, 3).map((p) => `<span title="${esc(p)}" class="bg-base-300 border-base-100 inline-flex h-7 w-7 items-center justify-center rounded-full border-2 text-[0.6rem] font-semibold">${esc(iniciais(p))}</span>`).join("");
+    return `<div class="flex items-center gap-2"><div class="flex -space-x-2">${bolas}</div><span class="text-base-content/60 text-sm">${pessoas.length}</span></div>`;
+  }
+
+  function linha(j) {
+    const salvo = reunioesSalvas()[j.id] || {};
+    const titulo = salvo.titulo || "Reunião";
+    const { data, horario } = j.header || {};
+    const e = etapa(j);
+    const dataLinha1 = data ? data.split(" · ")[0] : new Date(j.created_at).toLocaleDateString("pt-BR");
+    const dataLinha2 = horario || (data && data.includes(" · ") ? data.split(" · ")[1] : e.gravando ? `${hhmm(j.updated_at)} – agora` : hhmm(j.created_at));
+    let ata = "", acao = "";
+    if (j.status === "done") {
+      ata = `<span class="badge badge-success badge-sm gap-1">${ICON.check} Ata disponível</span><div class="text-warning mt-1 text-xs">Rascunho da IA: revise antes de enviar</div>`;
+      acao = `<div class="flex justify-end gap-2"><button class="btn btn-sm btn-primary" data-ver="${esc(j.id)}">${ICON.olho} Ver ata</button><button class="btn btn-sm btn-outline" data-baixar-menu="${esc(j.id)}" aria-haspopup="menu">${ICON.baixar} Baixar ▾</button></div>`;
+    } else if (j.status === "failed") {
+      const c = CENARIO[j.error?.code] || { msg: j.error?.message || "Ata não gerada", acao: null };
+      ata = `<span class="badge badge-error badge-soft badge-sm gap-1">${ICON.alerta} Não gerada</span><div class="mt-1 text-xs">${esc(c.msg)}</div>`;
+      const refazer = c.acao ? `<button class="btn btn-sm btn-outline" data-refazer="${esc(j.id)}" data-acao="${c.acao}">${ICON.repetir} ${ACAO[c.acao].rotulo}</button>` : "";
+      acao = `<div class="flex flex-wrap justify-end gap-2"><button class="btn btn-sm btn-ghost" data-detalhes="${esc(j.id)}">Ver detalhes</button>${refazer}</div>`;
+    } else if (e.gravando) {
+      ata = `<div class="flex items-center gap-2"><span class="bg-error inline-block h-2 w-2 animate-pulse rounded-full"></span><span class="text-error font-semibold">Gravando</span><span class="font-mono text-sm" data-relogio="${esc(j.updated_at)}">${cronometro(j.updated_at)}</span></div><div class="flex items-center gap-2">${barra(2, true)}<span class="text-base-content/60 mt-1.5 text-xs">etapa 2 de 7</span></div>`;
+      acao = `<div class="flex justify-end"><button class="btn btn-sm btn-error btn-outline" data-encerrar="${esc(j.id)}">■ Encerrar</button></div>`;
+    } else if (e.n === 1) {
+      ata = `<div class="flex items-center gap-2"><span class="loading loading-spinner loading-xs text-info"></span><span class="text-info font-semibold">${esc(e.rotulo)}</span></div><div class="text-info mt-1 text-xs">Admita o "GravAI Bot" na sala de espera do Teams</div>`;
+      acao = j.status === "running" ? `<div class="flex justify-end"><button class="btn btn-sm btn-outline" data-encerrar="${esc(j.id)}" data-cancelar="1">Cancelar</button></div>` : "";
+    } else {
+      ata = `<div class="flex items-center gap-2"><span class="loading loading-spinner loading-xs text-info"></span><span class="text-info font-semibold">Gerando ata</span></div><div class="text-base-content/60 text-xs">${esc(e.rotulo)}</div><div class="flex items-center gap-2">${barra(e.n)}<span class="text-base-content/60 mt-1.5 text-xs">etapa ${e.n} de 7</span></div>`;
+      acao = '<div class="text-base-content/40 text-right">—</div>';
+    }
+    return `<tr>
+      <td><div class="font-semibold">${esc(titulo)}</div><div class="text-base-content/60 text-xs">por ${esc(salvo.autor || USUARIO)}</div></td>
+      <td class="whitespace-nowrap"><div>${esc(dataLinha1)}</div><div class="text-base-content/60 text-xs">${esc(dataLinha2)}</div></td>
+      <td>${avatares(salvo.participantes || j.participants)}</td>
+      <td>${ata}</td>
+      <td>${acao}</td></tr>`;
+  }
+
+  function renderLista() {
+    const total = jobs.length;
+    $("vazio").classList.toggle("hidden", total > 0);
+    $("vazio").classList.toggle("flex", total === 0);
+    $("lista").classList.toggle("hidden", total === 0);
+    if (!total) return;
+    const paginas = Math.ceil(total / POR_PAGINA);
+    pagina = Math.min(Math.max(pagina, 1), paginas);
+    const daPagina = jobs.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+    $("atas").innerHTML = daPagina.map(linha).join("");
+    $("mostrando").textContent = `Mostrando ${daPagina.length} de ${total} ${total === 1 ? "ata" : "atas"}`;
+    const botao = (rotulo, alvo, { ativo = false, off = false } = {}) => `<button class="btn btn-sm join-item ${ativo ? "btn-primary" : ""}" data-pagina="${alvo}" ${off ? "disabled" : ""}>${rotulo}</button>`;
+    $("paginas").innerHTML = paginas < 2 ? "" : [
+      botao("‹", pagina - 1, { off: pagina === 1 }),
+      ...Array.from({ length: paginas }, (_, i) => botao(i + 1, i + 1, { ativo: i + 1 === pagina })),
+      botao("›", pagina + 1, { off: pagina === paginas }),
+    ].join("");
+  }
+  $("paginas").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-pagina]"); if (!b) return;
+    pagina = +b.dataset.pagina; renderLista();
+  });
+
+  async function loadAtas() {
+    try {
+      jobs = (await api(`/minutes/jobs?project_id=${encodeURIComponent(projeto.id)}&limit=50`)).jobs;
+    } catch (err) {
+      $("gravai-off").classList.remove("hidden");
+      $("gravai-off").querySelector("span").textContent = err.message;
+      return;
+    }
+    renderLista();
+    clearTimeout(timer);
+    if (jobs.some((j) => j.status === "queued" || j.status === "running")) timer = setTimeout(loadAtas, 5000);
+  }
+  // Recording timers tick every second without reloading the list.
+  setInterval(() => document.querySelectorAll("[data-relogio]").forEach((el) => { el.textContent = cronometro(el.dataset.relogio); }), 1000);
+
+  $("atas").addEventListener("click", async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.encerrar) {
+      b.disabled = true;
+      const msg = b.dataset.cancelar ? "Entrada do bot cancelada." : "O bot está saindo. A ata fica pronta em alguns minutos.";
+      try { await api(`/minutes/jobs/${b.dataset.encerrar}/stop`, { method: "POST" }); toast(msg, "success"); }
+      catch (err) { toast(err.message, "error"); b.disabled = false; }
+      setTimeout(loadAtas, 1500);
+    }
+    if (b.dataset.baixarMenu) abrirBaixar($("menu-baixar"), b, b.dataset.baixarMenu);
+    if (b.dataset.ver) verAta(b.dataset.ver);
+    if (b.dataset.detalhes) {
+      const j = jobs.find((x) => x.id === b.dataset.detalhes);
+      const c = CENARIO[j?.error?.code] || {};
+      $("detalhes-titulo").textContent = c.msg || "Ata não gerada";
+      $("detalhes-texto").textContent = c.detalhe || "A ata desta reunião não foi gerada.";
+      $("detalhes-tecnico").textContent = j?.error ? `${j.error.code}: ${j.error.message}` : "—";
+      $("modal-detalhes").showModal();
+    }
+    if (b.dataset.refazer) {
+      // Same job again: the API decides between recording again and reusing the recording.
+      b.disabled = true;
+      try {
+        await api(`/minutes/jobs/${b.dataset.refazer}/retry`, { method: "POST" });
+        toast(ACAO[b.dataset.acao].ok, "success");
+        loadAtas();
+      } catch (err) { toast(err.message, "error"); b.disabled = false; }
+    }
+  });
+
+  // ------------------------------------------- Configurações de inteligência artificial
+  // GET/PUT /minutes/settings/llm. In the SGL only administrators open it, and the SGL server calls
+  // the GravAI (with X-Admin-Key when ADMIN_API_KEY is set); the key never comes back to the browser.
+  let ia = null;
+  const iaProvedor = () => ia.providers.find((p) => p.id === $("ia-provedor").value);
+  function iaMostrarCampos() {
+    const p = iaProvedor();
+    $("ia-url-bloco").classList.toggle("hidden", p.id !== "custom" && p.id !== "ollama");
+    $("ia-url").placeholder = p.id === "ollama" ? "http://localhost:11434" : "https://.../v1";
+    $("ia-chave-bloco").classList.toggle("hidden", p.id === "ollama");
+    const mesmo = p.id === ia.provider;
+    $("ia-chave").value = "";
+    $("ia-chave").placeholder = mesmo && ia.api_key_set ? `•••••••••••• ${ia.api_key_hint || ""} (deixe em branco para manter)` : "Cole a chave do provedor";
+    $("ia-modelos").innerHTML = "";
+  }
+  function iaResultado(texto, tipo) {
+    const el = $("ia-resultado");
+    el.className = `mt-4 text-sm alert alert-soft ${tipo === "ok" ? "alert-success" : "alert-error"}`;
+    el.textContent = texto;
+  }
+  function iaPedido() {
+    const n = (id) => ($(id).value === "" ? null : Number($(id).value));
+    return {
+      provider: $("ia-provedor").value,
+      model: $("ia-modelo").value.trim(),
+      base_url: $("ia-url").value.trim() || null,
+      api_key: $("ia-chave").value.trim() || null,
+      price_input_per_mtok: n("ia-preco-entrada"),
+      price_output_per_mtok: n("ia-preco-saida"),
+    };
+  }
+  function iaPreencher(dados) {
+    ia = dados;
+    $("ia-provedor").innerHTML = ia.providers.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("");
+    $("ia-provedor").value = ia.provider;
+    iaMostrarCampos();
+    $("ia-url").value = ["custom", "ollama"].includes(ia.provider) ? ia.base_url || "" : "";
+    $("ia-modelo").value = ia.model || "";
+    $("ia-preco-entrada").value = ia.price_input_per_mtok ?? "";
+    $("ia-preco-saida").value = ia.price_output_per_mtok ?? "";
+    const quando = ia.updated_at ? ` em ${new Date(ia.updated_at).toLocaleString("pt-BR")}` : "";
+    $("ia-origem").innerHTML = ia.source === "screen"
+      ? `<span class="badge badge-info badge-soft badge-sm">Definido nesta tela${esc(quando)}</span>`
+      : `<span class="badge badge-ghost badge-sm">Padrão do servidor (.env)</span>${ia.active_provider === "fake" ? ' <span class="text-warning">· o servidor está sem LLM (modo de teste)</span>' : ""}`;
+    $("ia-env").disabled = ia.source !== "screen";
+    $("ia-resultado").classList.add("hidden");
+  }
+  $("abrir-ia").addEventListener("click", async () => {
+    try { iaPreencher(await api("/minutes/settings/llm")); $("modal-ia").showModal(); }
+    catch (err) { toast(err.message, "error"); }
+  });
+  $("ia-provedor").addEventListener("change", () => { iaMostrarCampos(); $("ia-modelo").value = ""; $("ia-url").value = ""; });
+  $("ia-listar").addEventListener("click", async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const q = new URLSearchParams({ provider: $("ia-provedor").value, ...($("ia-url").value.trim() ? { base_url: $("ia-url").value.trim() } : {}) });
+      const { models } = await api(`/minutes/settings/llm/models?${q}`);
+      $("ia-modelos").innerHTML = models.map((m) => `<option value="${esc(m)}">`).join("");
+      iaResultado(`${models.length} modelos encontrados. Clique no campo "Modelo de linguagem" para escolher.`, "ok");
+      $("ia-modelo").focus();
+    } catch (err) { iaResultado(`Não foi possível listar os modelos: ${err.message}`, "erro"); }
+    finally { b.disabled = false; }
+  });
+  $("ia-testar").addEventListener("click", async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = "Testando…";
+    try {
+      const r = await postJson("/minutes/settings/llm/test", iaPedido());
+      iaResultado(`Conexão ok: ${r.model} respondeu em ${r.seconds.toLocaleString("pt-BR")} s.`, "ok");
+    } catch (err) { iaResultado(`Falhou: ${err.message}`, "erro"); }
+    finally { b.disabled = false; b.textContent = "Testar conexão"; }
+  });
+  $("ia-salvar").addEventListener("click", async (e) => {
+    const pedido = iaPedido();
+    if (!pedido.model) { iaResultado("Escolha o modelo de linguagem.", "erro"); return; }
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      iaPreencher(await api("/minutes/settings/llm", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(pedido) }));
+      $("modal-ia").close();
+      toast(`As próximas atas serão escritas por ${ia.model}.`, "success");
+    } catch (err) { iaResultado(err.message, "erro"); }
+    finally { b.disabled = false; }
+  });
+  $("ia-env").addEventListener("click", async () => {
+    try {
+      iaPreencher(await api("/minutes/settings/llm", { method: "DELETE" }));
+      toast("De volta ao modelo padrão do servidor.", "success");
+    } catch (err) { iaResultado(err.message, "erro"); }
+  });
+
+  // The .docx of a job, fetched once: "Ver ata" and "Word" use the same file.
+  const words = {};
+  async function wordDoJob(id) {
+    if (!words[id]) {
+      const res = await authFetch(`/minutes/jobs/${id}/download`);
+      if (!res.ok) throw new Error(`download: HTTP ${res.status}`);
+      words[id] = await res.blob();
+    }
+    return words[id];
+  }
+
+  // The PDF is the same .docx converted on the server (LibreOffice), so it looks like the Word file.
+  const pdfs = {};
+  async function pdfDoJob(id) {
+    if (!pdfs[id]) {
+      const res = await authFetch(`/minutes/jobs/${id}/download?format=pdf`);
+      if (res.status === 503) throw new Error("O PDF não está disponível neste servidor (falta o LibreOffice). Baixe o Word.");
+      if (!res.ok) throw new Error(`PDF: HTTP ${res.status}`);
+      pdfs[id] = await res.blob();
+    }
+    return pdfs[id];
+  }
+
+  function salvarArquivo(blob, nome) {
+    const href = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement("a"), { href, download: nome });
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(href);
+  }
+  async function baixarWord(id) {
+    try {
+      const job = jobs.find((j) => j.id === id);
+      salvarArquivo(await wordDoJob(id), job?.result?.filename || "ata.docx");
+    } catch (err) { toast(err.message, "error"); }
+  }
+  // "Baixar ▾": a small menu under the button, Word first (to review and edit), then PDF.
+  function abrirBaixar(menu, botao, id) {
+    menu.innerHTML = `<ul class="menu w-full p-0">
+      <li><button type="button" data-formato="docx"><span class="flex flex-col items-start"><span>Word (.docx)</span><span class="text-base-content/60 text-xs">para revisar e editar</span></span></button></li>
+      <li><button type="button" data-formato="pdf"><span class="flex flex-col items-start"><span>PDF</span><span class="text-base-content/60 text-xs">para enviar ou imprimir</span></span></button></li>
+    </ul>`;
+    menu.onclick = (e) => {
+      const b = e.target.closest("[data-formato]"); if (!b) return;
+      menu.hidePopover();
+      if (b.dataset.formato === "pdf") baixarPdf(id, botao); else baixarWord(id);
+    };
+    if (!menu.matches(":popover-open")) menu.showPopover();
+    // Right edge under the button (the button sits at the right of the row).
+    const r = botao.getBoundingClientRect();
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = `${Math.min(Math.max(8, r.right - w), innerWidth - w - 8)}px`;
+    menu.style.top = `${r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - h - 4) : r.bottom + 4}px`;
+    menu.querySelector("button")?.focus();
+  }
+
+  async function baixarPdf(id, botao) {
+    const antes = botao?.innerHTML;
+    if (botao) { botao.disabled = true; botao.innerHTML = '<span class="loading loading-spinner loading-xs"></span> Gerando PDF…'; }
+    try {
+      const job = jobs.find((j) => j.id === id);
+      salvarArquivo(await pdfDoJob(id), (job?.result?.filename || "ata.docx").replace(/\.docx$/i, "") + ".pdf");
+    } catch (err) { toast(err.message, "error"); }
+    finally { if (botao) { botao.disabled = false; botao.innerHTML = antes; } }
+  }
+
+  // --------------------------------------------------- minutes viewer
+  // "Ver ata" draws the Word file in the page instead of a second layout of the same minutes, so the person
+  // reads exactly what they download. Editing happens in Word.
+  async function verAta(id) {
+    $("ata-titulo").textContent = reunioesSalvas()[id]?.titulo || "Ata";
+    $("ata-baixar").onclick = (e) => abrirBaixar($("menu-baixar-ata"), e.currentTarget, id);
+    const folha = $("ata-folha");
+    folha.innerHTML = '<div class="flex justify-center py-16"><span class="loading loading-spinner loading-md"></span></div>';
+    $("modal-ata").showModal();
+    try {
+      const blob = await wordDoJob(id);
+      folha.innerHTML = "";
+      await docx.renderAsync(blob, folha, undefined, { className: "docx", inWrapper: true, breakPages: true });
+    } catch (err) {
+      folha.innerHTML = `<p class="text-error p-6 text-sm">Não foi possível mostrar a ata aqui (${esc(err.message)}). Use "Baixar Word".</p>`;
+    }
+  }
+
+  // ------------------------------------------------------------- start
+  (async () => {
+    try {
+      templates = (await api("/minutes/templates")).templates;
+    } catch (err) {
+      $("gravai-off").classList.remove("hidden");
+      $("abrir-registrar").disabled = true;
+      toast(err.message, "error");
+    }
+    loadAtas();
+  })();
+})();
+</script>
+</body>
+</html>
