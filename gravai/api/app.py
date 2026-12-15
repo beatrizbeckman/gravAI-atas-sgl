@@ -19,7 +19,7 @@ async def lifespan(app: FastAPI):
     TeamsMeetingRecorder.launch_ws_server(
         settings.SAVE_DIR, settings.WS_HOST, settings.WS_PORT, settings.WS_AUDIO_SERVER_PATH
     )
-    # Minutes jobs: SQLite store + one worker thread (see jobs/ and docs/API_MINUTES.md).
+    # Minutes jobs: SQLite store + one worker thread (see jobs/ and README.md, section 7).
     app.state.jobs = JobsRuntime.from_settings()
     app.state.jobs.start()
     yield

@@ -214,6 +214,8 @@ All routes require `X-API-Key` when `API_KEY` is set. Full schemas are at `/docs
 | `GET /minutes/jobs/{id}/result` | Minutes as JSON, token usage and cost |
 | `GET /minutes/jobs/{id}/download` | Minutes as `.docx` (or PDF with `?format=pdf`) |
 | `GET/PUT/DELETE /minutes/settings/llm` | LLM chosen on screen (requires `X-Admin-Key`) |
+| `POST /minutes/settings/llm/test` | Tries an LLM choice with one tiny request, without saving it (requires `X-Admin-Key`) |
+| `GET /minutes/settings/llm/models` | Model catalog of a provider, to pick the model from a list (requires `X-Admin-Key`) |
 
 Example with a dataset meeting:
 
@@ -257,7 +259,7 @@ make check       # ruff (lint and formatting) + pytest
 uv run pytest    # tests only
 ```
 
-There are **244 automated tests** that run without an LLM, without Whisper and without Teams. The `fake` LLM and dataset meetings stand in for the external dependencies. They cover:
+There are **258 automated tests** that run without an LLM, without Whisper and without Teams. The `fake` LLM and dataset meetings stand in for the external dependencies. They cover:
 
 - transcript normalization;
 - prompt building and response parsing;
