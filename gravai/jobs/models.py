@@ -1,5 +1,5 @@
 """
-The job object of the API contract (docs/API_MINUTES.md, section 4.1) plus the
+The job object of the API (README.md, section 7) plus the
 internal fields the worker needs (request parameters, paths, the minutes JSON).
 """
 

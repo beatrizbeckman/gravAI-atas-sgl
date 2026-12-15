@@ -9,7 +9,7 @@ Orchestrates one minutes generation from start to end:
 
 This is what the jobs (and the CLI below) call. It knows nothing about HTTP.
 Failures are raised as MinutesError with one of the error codes of the API
-contract (docs/API_MINUTES.md, section 4.1).
+contract (README.md, section 7).
 """
 
 import argparse

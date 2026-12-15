@@ -1,6 +1,6 @@
 """
 HTTP layer of the minutes generation: the /minutes/* endpoints of
-docs/API_MINUTES.md. Validates the request, creates the job and returns; the
+the README (section 7, API). Validates the request, creates the job and returns; the
 work itself happens in the jobs worker (jobs/).
 """
 
