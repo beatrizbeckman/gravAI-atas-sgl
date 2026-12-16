@@ -93,11 +93,16 @@ class VoiceEncoder(SegmentEmbedder):
     def __init__(self, model_id: str = MODEL_ID, savedir: str | None = None, threads: int = 4):
         import torch
         from speechbrain.inference.speaker import EncoderClassifier
+        from speechbrain.utils.fetching import LocalStrategy
 
         torch.set_num_threads(threads)
         self._torch = torch
         self.model_id = model_id
-        self._model = EncoderClassifier.from_hparams(source=model_id, savedir=savedir, run_opts={"device": "cpu"})
+        # COPY instead of speechbrain's default SYMLINK into savedir: Windows refuses symlinks to users
+        # without the privilege (WinError 1314); the copy (~80 MB) works on every system.
+        self._model = EncoderClassifier.from_hparams(
+            source=model_id, savedir=savedir, run_opts={"device": "cpu"}, local_strategy=LocalStrategy.COPY
+        )
         self.dim = len(self.embed([0.0] * audio.SAMPLE_RATE))
 
     def embed(self, wave) -> list[float]:
