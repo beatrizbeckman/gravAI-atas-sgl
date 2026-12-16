@@ -142,14 +142,22 @@
   const readKey = () => { try { return sessionStorage.getItem(KEY_STORE) || ""; } catch { return ""; } };
   const saveKey = (k) => { try { sessionStorage.setItem(KEY_STORE, k); } catch { /* ask again next time */ } };
   async function authFetch(path, options = {}) {
-    const send = () => fetch(path, { ...options, headers: { ...(options.headers || {}), ...(readKey() ? { "X-API-Key": readKey() } : {}) } });
-    let res = await send();
+    const send = (k) => fetch(path, { ...options, headers: { ...(options.headers || {}), ...(k ? { "X-API-Key": k } : {}) } });
+    const usada = readKey();
+    let res = await send(usada);
     if (res.status === 401) {
-      const k = window.prompt("Esta API pede uma chave de acesso (API_KEY do servidor):");
-      if (k) { saveKey(k.trim()); res = await send(); }
+      if (readKey() === usada) await pedirChave(); // another request may have asked already
+      if (readKey() !== usada) res = await send(readKey());
     }
     return res;
   }
+  // Requests that get 401 together share one prompt, then all retry with the key typed.
+  let pedido = null;
+  const pedirChave = () => (pedido ??= new Promise((ok) => setTimeout(() => {
+    const k = window.prompt("Esta API pede uma chave de acesso (API_KEY do servidor):");
+    if (k) saveKey(k.trim());
+    pedido = null; ok();
+  })));
   // /speakers errors come as {"detail": {"code", "message", ...}}: one message per code.
   const MENSAGEM = {
     consent_required: () => "Marque o termo de consentimento para cadastrar a voz.",
