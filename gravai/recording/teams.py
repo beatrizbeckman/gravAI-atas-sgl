@@ -424,8 +424,10 @@ class TeamsMeetingRecorder(MeetingRecorder):
                 browser = p.chromium.launch(
                     headless=True,
                     ignore_default_args=["--mute-audio"],
+                    # No --use-fake-ui-for-media-stream: it auto-accepts camera/mic prompts, and on a machine
+                    # with real devices (the notebook) the bot joined showing the webcam with the mic open.
+                    # The bot only listens: it records the meeting's incoming audio, never local devices.
                     args=[
-                        "--use-fake-ui-for-media-stream",
                         "--autoplay-policy=no-user-gesture-required",
                         "--disable-dev-shm-usage",
                         "--disable-http2",
@@ -433,7 +435,9 @@ class TeamsMeetingRecorder(MeetingRecorder):
                     # Verbose WebRTC logging costs CPU and disk in every browser; only worth it when debugging.
                     + (["--enable-logging", "--v=1", "--vmodule=*webrtc*=3,*libjingle*=3"] if debug else []),
                 )
-                context = browser.new_context(bypass_csp=True, ignore_https_errors=True)
+                # English UI everywhere: the bot matches English texts ("Join now", lobby, rejoin), and
+                # Chromium otherwise follows the OS language (pt-BR on Windows gave "Ingressar agora").
+                context = browser.new_context(bypass_csp=True, ignore_https_errors=True, locale="en-US")
                 context.add_init_script(intercept_js)
                 context.add_init_script(vad_observer_js)
                 context.grant_permissions([], origin=_meeting_origin(meeting_url))
