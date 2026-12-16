@@ -101,7 +101,7 @@
 
       <!-- Shown while the logged user has no voice enrolled (GET /speakers?external_id=). -->
       <div id="faixa-voz" role="status" class="alert alert-info alert-soft mt-4 hidden">
-        <span class="flex-1">Você ainda não cadastrou sua voz. Com ela, o GravAI reconhece quando você fala pelo computador da sala.</span>
+        <span class="flex-1">Você ainda não cadastrou sua voz. Com ela, o GravAI identifica a sua fala mesmo quando mais de uma pessoa participa da reunião pelo mesmo computador.</span>
         <button type="button" class="btn btn-sm btn-info" data-minha-voz>Cadastrar minha voz</button>
       </div>
 
@@ -237,25 +237,25 @@
           </div>
           <div class="grid grid-cols-1 gap-3 md:grid-cols-3" role="radiogroup" aria-label="Participação" id="modos">
             <label class="modo relative"><input type="radio" name="modo" value="teams" checked>
-              <div class="font-semibold">👤 Cada um na sua conta</div>
-              <p class="text-base-content/70 mt-1 text-sm">Cada pessoa entra no Teams com a própria conta.</p>
-              <p class="text-info mt-2 text-xs">Identifica pelo Teams.</p></label>
+              <div class="font-semibold">Contas individuais</div>
+              <p class="text-base-content/70 mt-1 text-sm">Cada participante entra no Teams com a própria conta.</p>
+              <p class="text-info mt-2 text-xs">Identificação pela conta do Teams.</p></label>
             <label class="modo relative"><input type="radio" name="modo" value="voice">
-              <div class="font-semibold">👥 Todos em uma conta só</div>
-              <p class="text-base-content/70 mt-1 text-sm">Todos numa sala, com um único computador e conta.</p>
-              <p class="text-info mt-2 text-xs">Identifica pela voz. Precisa de voz cadastrada.</p></label>
+              <div class="font-semibold">Conta compartilhada</div>
+              <p class="text-base-content/70 mt-1 text-sm">Os participantes usam o mesmo computador e a mesma conta do Teams.</p>
+              <p class="text-info mt-2 text-xs">Identificação pela voz. Requer voz cadastrada.</p></label>
             <label class="modo relative"><input type="radio" name="modo" value="hybrid">
-              <div class="font-semibold">👤👥 Reunião mista</div>
-              <p class="text-base-content/70 mt-1 text-sm">Uma sala com conta compartilhada e outras pessoas de casa.</p>
-              <p class="text-info mt-2 text-xs">Voz na sala, Teams para quem está fora.</p></label>
+              <div class="font-semibold">Participação mista</div>
+              <p class="text-base-content/70 mt-1 text-sm">Parte dos participantes compartilha uma conta; os demais entram com a própria conta.</p>
+              <p class="text-info mt-2 text-xs">Identificação pela voz na conta compartilhada e pelo Teams nas demais.</p></label>
           </div>
           <div id="bloco-conta" class="mt-4 hidden">
-            <span class="label-text mb-2 block text-sm">Nome da conta da sala no Teams <span class="text-error">*</span></span>
+            <span class="label-text mb-2 block text-sm">Nome da conta compartilhada no Teams <span class="text-error">*</span></span>
             <input id="conta-sala" type="text" class="input input-bordered w-full max-w-md" maxlength="200" placeholder="Ex.: Sala LaCInA">
             <span class="text-base-content/60 mt-1 block text-xs">Exatamente como aparece na lista de participantes do Teams.</span>
           </div>
         </section>
-        <p id="nota-arquivo" class="bg-base-200 hidden rounded-md px-4 py-3 text-sm">👥 Numa gravação enviada, quem falou é reconhecido <b>pela voz</b>: quem não tiver voz cadastrada aparece na ata como "Não identificado".</p>
+        <p id="nota-arquivo" class="bg-base-200 hidden rounded-md px-4 py-3 text-sm">Numa gravação enviada, quem falou é reconhecido <b>pela voz</b>: quem não tiver voz cadastrada aparece na ata como "Não identificado".</p>
 
         <!-- 4 · Quem está na reunião -->
         <section>
@@ -284,7 +284,7 @@
           <!-- Consent for this meeting: voices compared with the enrollments, transcript sent to the AI provider. -->
           <label id="bloco-consentimento" class="bg-base-200 mt-4 hidden cursor-pointer items-start gap-3 rounded-md p-4 text-sm">
             <input id="consentimento-voz" type="checkbox" class="checkbox checkbox-sm checkbox-info mt-0.5">
-            <span><span class="block">Esta reunião será gravada e as vozes de quem está na sala serão comparadas com os cadastros de voz; a transcrição é enviada ao provedor de IA (Groq, EUA) para gerar a ata.</span>
+            <span><span class="block">Esta reunião será gravada e as vozes de quem participa pela conta compartilhada serão comparadas com os cadastros de voz; a transcrição é enviada ao provedor de IA (Groq, EUA) para gerar a ata.</span>
             <b class="mt-1 block">Os presentes foram avisados e concordam.</b></span>
           </label>
         </section>
@@ -1304,11 +1304,11 @@
   // Parte 2: each member also goes with external_id (their voice enrollment) and, when they speak through
   // the room's computer, account = the room's Teams account: that is how the API knows the account is shared.
   let marcados = new Set();
-  let naSala = new Set();      // "Reunião mista": members in the room (the others join from home)
+  let naSala = new Set();      // "Participação mista": members on the shared account (the others use their own)
   let externos = [];           // {nome, instituicao, sala}
   let origem = "teams";        // "teams": Registrar reunião; "arquivo": Enviar gravação (always by voice)
   const modo = () => (origem === "arquivo" ? "voice" : document.querySelector('input[name="modo"]:checked').value);
-  // Speaks through the room's account: everyone in "Todos em uma conta só", the ones "Na sala" in the mixed one.
+  // Speaks through the shared account: everyone in "Conta compartilhada", the ones marked so in "Participação mista".
   const pelaSala = (sala) => modo() === "voice" || (modo() === "hybrid" && sala);
 
   // Voice enrollments of the members and of the logged user: GET /speakers?external_id=...
@@ -1333,8 +1333,8 @@
     return `<button type="button" class="badge badge-warning badge-soft badge-xs cursor-pointer whitespace-nowrap" data-voz-de="${esc(m.id)}" title="Cadastrar a voz">${sp ? "voz incompleta" : "sem voz"}</button>`;
   }
   const localBotoes = (tipo, chave, sala) => `<span class="join self-start">
-      <button type="button" class="join-item btn btn-xs ${sala ? "btn-info" : ""}" data-local="${tipo}" data-chave="${esc(chave)}" data-sala="1">Na sala</button>
-      <button type="button" class="join-item btn btn-xs ${sala ? "" : "btn-info"}" data-local="${tipo}" data-chave="${esc(chave)}" data-sala="0">De casa</button></span>`;
+      <button type="button" class="join-item btn btn-xs ${sala ? "btn-info" : ""}" data-local="${tipo}" data-chave="${esc(chave)}" data-sala="1">Conta compartilhada</button>
+      <button type="button" class="join-item btn btn-xs ${sala ? "" : "btn-info"}" data-local="${tipo}" data-chave="${esc(chave)}" data-sala="0">Própria conta</button></span>`;
 
   function renderMembros() {
     const hibrido = modo() === "hybrid";
@@ -1525,8 +1525,8 @@
     if (arquivo && !$("audio").files[0]) return "Escolha o arquivo de áudio da reunião.";
     if (arquivo && !$("data-audio").value) return "Informe a data da reunião.";
     if (!modelBlock()) return "Escolha um modelo de ata ou crie um em + Novo modelo.";
-    if (!arquivo && modo() !== "teams" && !$("conta-sala").value.trim()) return "Escreva o nome da conta da sala no Teams.";
-    if (modo() === "hybrid" && !participantes().some((p) => p.account)) return 'Marque quem está "Na sala".';
+    if (!arquivo && modo() !== "teams" && !$("conta-sala").value.trim()) return "Escreva o nome da conta compartilhada no Teams.";
+    if (modo() === "hybrid" && !participantes().some((p) => p.account)) return 'Indique quem participa pela conta compartilhada.';
     if (modo() !== "teams" && !$("consentimento-voz").checked) return "Confirme que os presentes foram avisados e concordam.";
     return null;
   }
@@ -1576,7 +1576,7 @@
     not_admitted: { msg: "Bot não admitido na reunião", detalhe: "Ninguém admitiu o GravAI Bot na sala de espera do Teams (recusado, a reunião acabou ou passaram 10 minutos). Nada foi gravado.", acao: "entrar" },
     join_cancelled: { msg: "Entrada na reunião cancelada", detalhe: "A entrada do bot foi cancelada enquanto ele esperava na sala de espera. Nada foi gravado.", acao: "entrar" },
     join_failed: { msg: "O bot não conseguiu abrir a reunião", detalhe: "O link não abriu a reunião no Teams (link errado, reunião apagada ou Teams fora do ar). Confira o link e envie o bot de novo.", acao: "entrar" },
-    recording_failed: { msg: "Não foi possível capturar o áudio", detalhe: "O bot entrou, mas a gravação parou com erro. Se a reunião ainda estiver acontecendo, dá para enviar o bot de novo.", acao: "entrar" },
+    recording_failed: { msg: "Falha no gravador do GravAI", detalhe: "O gravador do GravAI parou com erro, antes de entrar na reunião ou durante a gravação. Se a reunião ainda estiver acontecendo, dá para enviar o bot de novo. O detalhe técnico abaixo ajuda o responsável pelo GravAI.", acao: "entrar" },
     no_audio: { msg: "Nenhum áudio registrado", detalhe: "O bot esteve na reunião, mas ninguém falou enquanto ele estava lá (ou não havia ninguém). Não há o que transcrever.", acao: null },
     transcription_failed: { msg: "Erro ao processar a transcrição", detalhe: "A reunião foi gravada, mas a transcrição deu erro. A gravação está guardada: dá para transcrever de novo sem refazer a reunião.", acao: "transcrever" },
     empty_transcript: { msg: "Nenhuma fala reconhecida", detalhe: "A reunião foi gravada, mas a transcrição não reconheceu nenhuma fala (áudio muito baixo ou só ruído).", acao: "transcrever" },
@@ -1598,10 +1598,10 @@
   // How the speakers were told apart (column "Participação" and "Ver ata"): what the person chose, saved
   // with the meeting; for older rows, the mode the API used.
   const PARTICIPACAO = {
-    teams: "👤 Cada um na sua conta",
-    voice: "👥 Todos em uma conta só",
-    hybrid: "👤👥 Reunião mista",
-    arquivo: "⬆ Gravação enviada",
+    teams: "Contas individuais",
+    voice: "Conta compartilhada",
+    hybrid: "Participação mista",
+    arquivo: "Gravação enviada",
   };
   const participacaoDe = (j) => reunioesSalvas()[j.id]?.modo || (j.kind === "from_audio" ? "arquivo" : j.result?.speaker_mode || "teams");
   const pelaVoz = (j) => participacaoDe(j) !== "teams";
@@ -1898,9 +1898,9 @@
   // reads exactly what they download. Editing happens in Word.
   // "Quem falou" (Parte 2): each voice or account, its speaking time and whether it got a name.
   const AVISO_VOZ = {
-    no_enrolled_speakers: "Ninguém da lista tinha voz cadastrada: as vozes da sala ficaram como \"Não identificado\".",
+    no_enrolled_speakers: "Ninguém da lista tinha voz cadastrada: as vozes da conta compartilhada ficaram como \"Não identificado\".",
     enrollment_too_short: "Algum cadastro de voz tinha menos de 25 s de fala e não foi usado.",
-    shared_account_not_found: "A conta da sala não apareceu na reunião (o nome no Teams era outro?): as vozes foram reconhecidas na gravação inteira.",
+    shared_account_not_found: "A conta compartilhada não apareceu na reunião (o nome no Teams era outro?): as vozes foram reconhecidas na gravação inteira.",
     possible_shared_account: "Havia mais pessoas na lista do que contas falando: talvez alguém estivesse na conta de outra pessoa.",
     main_track_not_found: "Faltou parte da gravação para separar as contas.",
     vad_windows_unavailable: "Faltou parte da gravação para separar as contas.",
