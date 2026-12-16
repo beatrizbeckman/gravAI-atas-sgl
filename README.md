@@ -44,7 +44,7 @@ The goal is to automate that path, from the meeting link to a document ready for
 - **Several meetings at once**: up to `MAX_CONCURRENT_RECORDINGS` recordings in parallel, with transcription and generation one at a time.
 - **Asynchronous HTTP API.** The client creates a *job*, follows its stage and downloads the result, with an optional completion *webhook*.
 - **Switching the LLM without restarting.** An administrator chooses provider, model, key and price through a protected route. Each set of minutes records the tokens used and the estimated cost.
-- **Demo pages** served by the API itself: `/demo` (generate minutes from a transcript) and `/demo/sgl` (SGL's Reuniões tab).
+- **Demo pages** served by the API itself: `/demo` (generate minutes from a transcript), `/demo/sgl` (SGL's Reuniões tab, with the participation step, voice badges, "Enviar gravação" and "Quem falou") and `/demo/voz` (voice enrollment in the browser).
 
 ## 3. How it works
 

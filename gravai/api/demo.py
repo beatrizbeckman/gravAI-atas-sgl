@@ -17,17 +17,29 @@ router = APIRouter(tags=["demo"])
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 
 
+def _page(name: str) -> str:
+    with open(os.path.join(STATIC_DIR, name), encoding="utf-8") as f:
+        return f.read()
+
+
 @router.get("/demo", response_class=HTMLResponse, include_in_schema=False)
 def demo_page() -> str:
-    with open(os.path.join(STATIC_DIR, "demo.html"), encoding="utf-8") as f:
-        return f.read()
+    return _page("demo.html")
 
 
 @router.get("/demo/sgl", response_class=HTMLResponse, include_in_schema=False)
 def sgl_page() -> str:
     """The "Reuniões" tab as it would look inside the SGL (same daisyUI theme), driving the real API."""
-    with open(os.path.join(STATIC_DIR, "sgl.html"), encoding="utf-8") as f:
-        return f.read()
+    return _page("sgl.html")
+
+
+@router.get("/demo/voz", response_class=HTMLResponse, include_in_schema=False)
+def voice_page() -> str:
+    """
+    Voice enrollment (POST /speakers) in the browser: for tests, the evaluation meetings and the
+    "Minha voz" dialog of /demo/sgl. The page is open; the /speakers routes still need X-API-Key.
+    """
+    return _page("voz.html")
 
 
 @router.get("/demo/examples")

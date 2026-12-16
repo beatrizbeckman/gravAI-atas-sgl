@@ -57,6 +57,12 @@
   .previa-word .docx-wrapper { background: transparent; padding: 12px 0; zoom: .7; }
   .previa-word .docx-wrapper > section.docx { margin-bottom: 12px; box-shadow: 0 2px 10px rgb(0 0 0 / .35); }
   #ata-folha .docx-wrapper > section.docx { margin-bottom: 16px; box-shadow: 0 2px 10px rgb(0 0 0 / .35); }
+  /* "Como as pessoas vão participar?": three cards, one chosen (Parte 2). */
+  .modo { cursor: pointer; border: 2px solid var(--color-base-300); border-radius: var(--radius-box); padding: 1rem; transition: border-color .15s; }
+  .modo:hover { border-color: color-mix(in oklab, var(--color-base-content) 30%, transparent); }
+  .modo:has(input:checked) { border-color: var(--color-info); background: color-mix(in oklab, var(--color-info) 8%, transparent); }
+  .modo input { position: absolute; opacity: 0; pointer-events: none; }
+  #modal-voz iframe { width: 100%; height: 70vh; border: 0; }
 </style>
 </head>
 <body class="bg-base-200 min-h-screen">
@@ -78,6 +84,10 @@
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></svg>
           IA
         </button>
+        <button type="button" id="abrir-enviar" class="btn btn-outline" title="Gerar a ata de um áudio gravado fora do Teams (ex.: celular numa reunião presencial)">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5"/></svg>
+          Enviar gravação
+        </button>
         <button type="button" id="abrir-registrar" class="btn btn-primary">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
           Registrar reunião
@@ -87,6 +97,12 @@
 
       <div id="gravai-off" role="alert" class="alert alert-warning mt-4 hidden">
         <span>O GravAI está indisponível no momento. Tente mais tarde.</span>
+      </div>
+
+      <!-- Shown while the logged user has no voice enrolled (GET /speakers?external_id=). -->
+      <div id="faixa-voz" role="status" class="alert alert-info alert-soft mt-4 hidden">
+        <span class="flex-1">Você ainda não cadastrou sua voz. Com ela, o GravAI reconhece quando você fala pelo computador da sala.</span>
+        <button type="button" class="btn btn-sm btn-info" data-minha-voz>Cadastrar minha voz</button>
       </div>
 
       <!-- Empty state -->
@@ -101,7 +117,7 @@
       <div id="lista" class="hidden">
         <div class="overflow-x-auto">
           <table class="table w-full">
-            <thead><tr class="text-base-content/70"><th>Reunião</th><th>Data</th><th>Participantes</th><th>Ata</th><th class="text-right">Ações</th></tr></thead>
+            <thead><tr class="text-base-content/70"><th>Reunião</th><th>Data</th><th>Participantes</th><th>Participação</th><th>Ata</th><th class="text-right">Ações</th></tr></thead>
             <tbody id="atas"></tbody>
           </table>
         </div>
@@ -122,8 +138,8 @@
     <form id="form" class="flex min-h-0 flex-1 flex-col">
       <div class="border-base-300 flex items-start gap-3 border-b px-6 py-5">
         <div class="flex-1">
-          <h3 class="text-xl font-semibold">Registrar reunião</h3>
-          <p class="text-base-content/70 mt-1 text-sm">O GravAI entra na reunião do Teams, grava e entrega a ata para você revisar.</p>
+          <h3 class="text-xl font-semibold" id="reg-titulo">Registrar reunião</h3>
+          <p class="text-base-content/70 mt-1 text-sm" id="reg-sub">O GravAI entra na reunião do Teams, grava e entrega a ata para você revisar.</p>
         </div>
         <button type="button" class="btn btn-sm btn-circle btn-ghost" data-fechar aria-label="Fechar">✕</button>
       </div>
@@ -184,10 +200,22 @@
               <span class="label-text mb-2 text-sm">Título da ata <span class="text-error">*</span></span>
               <input id="titulo" type="text" class="input input-bordered w-full" placeholder="Ex.: Ata semanal Dell – 28/10/2026">
             </div>
-            <div class="form-control">
+            <div class="form-control" id="bloco-link">
               <span class="label-text mb-2 text-sm">Link da reunião no Microsoft Teams <span class="text-error">*</span></span>
               <input id="link" type="url" class="input input-bordered w-full" placeholder="https://teams.microsoft.com/l/meetup-join/...">
               <div class="mt-2"><button type="button" id="usar-ultimo-link" class="btn btn-xs btn-info btn-soft hidden"></button></div>
+            </div>
+            <!-- "Enviar gravação": the audio file instead of the link (POST /minutes/from-audio). -->
+            <div class="hidden grid-cols-[3fr_2fr] gap-3" id="bloco-arquivo">
+              <div class="form-control">
+                <span class="label-text mb-2 text-sm">Arquivo de áudio <span class="text-error">*</span></span>
+                <input id="audio" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm" class="file-input file-input-bordered w-full">
+                <span class="text-base-content/60 mt-1 text-xs">wav, mp3, m4a, ogg ou webm, até 500 MB</span>
+              </div>
+              <div class="form-control">
+                <span class="label-text mb-2 text-sm">Data da reunião <span class="text-error">*</span></span>
+                <input id="data-audio" type="date" class="input input-bordered w-full">
+              </div>
             </div>
           </div>
           <!-- Spoken language: whisper transcribes in it and the minutes are written in it. -->
@@ -201,11 +229,40 @@
           </div>
         </section>
 
-        <!-- 3 · Quem está na reunião -->
-        <section>
+        <!-- 3 · Participação (Parte 2): how the speakers are told apart, sent as speaker_mode -->
+        <section id="passo-participacao">
           <div class="mb-3 flex items-center gap-3">
             <span class="bg-base-300 inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold">3</span>
+            <span class="font-semibold">Como as pessoas vão participar?</span>
+          </div>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-3" role="radiogroup" aria-label="Participação" id="modos">
+            <label class="modo relative"><input type="radio" name="modo" value="teams" checked>
+              <div class="font-semibold">👤 Cada um na sua conta</div>
+              <p class="text-base-content/70 mt-1 text-sm">Cada pessoa entra no Teams com a própria conta.</p>
+              <p class="text-info mt-2 text-xs">Identifica pelo Teams.</p></label>
+            <label class="modo relative"><input type="radio" name="modo" value="voice">
+              <div class="font-semibold">👥 Todos em uma conta só</div>
+              <p class="text-base-content/70 mt-1 text-sm">Todos numa sala, com um único computador e conta.</p>
+              <p class="text-info mt-2 text-xs">Identifica pela voz. Precisa de voz cadastrada.</p></label>
+            <label class="modo relative"><input type="radio" name="modo" value="hybrid">
+              <div class="font-semibold">👤👥 Reunião mista</div>
+              <p class="text-base-content/70 mt-1 text-sm">Uma sala com conta compartilhada e outras pessoas de casa.</p>
+              <p class="text-info mt-2 text-xs">Voz na sala, Teams para quem está fora.</p></label>
+          </div>
+          <div id="bloco-conta" class="mt-4 hidden">
+            <span class="label-text mb-2 block text-sm">Nome da conta da sala no Teams <span class="text-error">*</span></span>
+            <input id="conta-sala" type="text" class="input input-bordered w-full max-w-md" maxlength="200" placeholder="Ex.: Sala LaCInA">
+            <span class="text-base-content/60 mt-1 block text-xs">Exatamente como aparece na lista de participantes do Teams.</span>
+          </div>
+        </section>
+        <p id="nota-arquivo" class="bg-base-200 hidden rounded-md px-4 py-3 text-sm">👥 Numa gravação enviada, quem falou é reconhecido <b>pela voz</b>: quem não tiver voz cadastrada aparece na ata como "Não identificado".</p>
+
+        <!-- 4 · Quem está na reunião -->
+        <section>
+          <div class="mb-3 flex items-center gap-3">
+            <span class="bg-base-300 inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold" id="n-quem">4</span>
             <span class="font-semibold">Quem está na reunião</span>
+            <button type="button" id="editar-membros" class="link link-hover text-base-content/50 ml-auto text-xs" title="Só nesta simulação: no SGL, os membros vêm do projeto">Editar membros (simulação)</button>
           </div>
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
             <span class="text-base-content/70">Membros do projeto · <span id="marcados"></span></span>
@@ -223,18 +280,25 @@
             <div id="externos" class="flex flex-col gap-2"></div>
             <span class="text-base-content/60 mt-2 block text-xs">Quem estiver marcado ou listado aqui entra na ata com a instituição ao lado do nome. Os membros do projeto já vêm com a instituição do laboratório.</span>
           </div>
+          <div id="aviso-voz" role="alert" class="alert alert-warning alert-soft mt-4 hidden text-sm"></div>
+          <!-- Consent for this meeting: voices compared with the enrollments, transcript sent to the AI provider. -->
+          <label id="bloco-consentimento" class="bg-base-200 mt-4 hidden cursor-pointer items-start gap-3 rounded-md p-4 text-sm">
+            <input id="consentimento-voz" type="checkbox" class="checkbox checkbox-sm checkbox-info mt-0.5">
+            <span><span class="block">Esta reunião será gravada e as vozes de quem está na sala serão comparadas com os cadastros de voz; a transcrição é enviada ao provedor de IA (Groq, EUA) para gerar a ata.</span>
+            <b class="mt-1 block">Os presentes foram avisados e concordam.</b></span>
+          </label>
         </section>
       </div>
 
       <div class="border-base-300 flex flex-wrap items-center gap-4 border-t px-6 py-4">
         <p class="text-base-content/80 flex min-w-64 flex-1 gap-2 text-sm">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="text-info mt-0.5 h-4 w-4 flex-none"><path stroke-linecap="round" stroke-linejoin="round" d="m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z"/></svg>
-          <span>Depois de convidar, <b class="text-base-content">admita o GravAI no Teams</b>. Ele sai quando a reunião for encerrada para todos, quando você clicar em Encerrar na lista ou quando ficar sozinho na chamada.</span>
+          <span id="rodape-dica">Depois de convidar, <b class="text-base-content">admita o GravAI no Teams</b>. Ele sai quando a reunião for encerrada para todos, quando você clicar em Encerrar na lista ou quando ficar sozinho na chamada.</span>
         </p>
         <button type="button" class="btn" data-fechar>Cancelar</button>
         <button type="submit" id="enviar" class="btn btn-primary">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 3v1.5M15.75 3v1.5M4.5 8.25h15M5.25 6h13.5A1.5 1.5 0 0 1 20.25 7.5v10.5a1.5 1.5 0 0 1-1.5 1.5H5.25a1.5 1.5 0 0 1-1.5-1.5V7.5A1.5 1.5 0 0 1 5.25 6Zm4.5 7.5h.008v.008H9.75V13.5Zm4.5 0h.008v.008h-.008V13.5Z"/></svg>
-          Convidar bot para a reunião
+          <span id="enviar-rotulo">Convidar bot para a reunião</span>
         </button>
       </div>
     </form>
@@ -340,6 +404,7 @@
       <div id="menu-baixar-ata" popover class="menu-baixar bg-base-100 border-base-300 text-base-content rounded-box w-56 border p-2 shadow-xl"></div>
     </div>
     <!-- The .docx itself, drawn by docx-preview: what is shown here is exactly what is downloaded. -->
+    <div id="ata-quem-falou" class="hidden"></div>
     <div id="ata-folha" class="bg-base-200 rounded-md"></div>
   </div>
   <form method="dialog" class="modal-backdrop"><button>fechar</button></form>
@@ -406,6 +471,34 @@
   <form method="dialog" class="modal-backdrop"><button>fechar</button></form>
 </dialog>
 
+<!-- ===================================================== Minha voz (Parte 2) -->
+<!-- The enrollment page (/demo/voz) inside the dialog: in the SGL this is a React screen calling the SGL
+     server, which calls POST /speakers with external_id = the logged user. -->
+<dialog id="modal-voz" class="modal">
+  <div class="modal-box max-w-3xl">
+    <div class="flex items-center justify-between">
+      <h3 class="text-lg font-bold">Minha voz</h3>
+      <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost" aria-label="Fechar">✕</button></form>
+    </div>
+    <iframe id="voz-frame" title="Cadastro de voz" allow="microphone"></iframe>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>fechar</button></form>
+</dialog>
+
+<!-- Only in this simulation: the SGL gives the project members. For the evaluation meetings, the real people. -->
+<dialog id="modal-membros" class="modal">
+  <div class="modal-box">
+    <h3 class="text-lg font-bold">Membros do projeto (simulação)</h3>
+    <p class="text-base-content/70 mt-2 text-sm">Um nome por linha. No SGL, a lista vem do projeto; aqui serve para usar as pessoas reais das reuniões de teste.</p>
+    <textarea id="membros-texto" rows="8" class="textarea textarea-bordered mt-3 w-full"></textarea>
+    <div class="modal-action">
+      <button type="button" id="membros-padrao" class="btn btn-ghost mr-auto">Voltar ao exemplo</button>
+      <form method="dialog"><button class="btn">Cancelar</button></form>
+      <button type="button" id="membros-salvar" class="btn btn-primary">Salvar</button>
+    </div>
+  </div>
+</dialog>
+
 <div class="toast toast-end z-50" id="toasts"></div>
 <!-- "Baixar ▾" of a minutes in the list: Word, then PDF. -->
 <div id="menu-baixar" popover class="menu-baixar bg-base-100 border-base-300 text-base-content rounded-box w-56 border p-2 shadow-xl"></div>
@@ -461,6 +554,7 @@
   const describeError = (status, data) => {
     if (!data || !data.detail) return `HTTP ${status}`;
     if (typeof data.detail === "string") return data.detail;
+    if (!Array.isArray(data.detail)) return data.detail.message || data.detail.code || `HTTP ${status}`; // /speakers: {code, message}
     return data.detail.map((e) => `${(e.loc || []).slice(1).join(".")}: ${e.msg}`).join("; ");
   };
   const api = async (path, options) => {
@@ -497,11 +591,22 @@
     // A new project starts with only the Daily, the test model kept for the tests (01/12).
     modelosAta: { modelos: [{ id: "pronto-daily", laboratorio: "daily" }], padrao: null },
   };
-  const projeto = { ...SGL.projeto, membros: SGL.membrosProjeto.map((m) => m.name) };
+  // external_id of a person in /speakers and in `participants`: the SGL user id (prefixed here, so this
+  // simulation never mixes its people with the real SGL's on the same GravAI).
+  const externalId = (pessoa) => `sgl-${pessoa.id}`;
+  const slug = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  // Only in the simulation: the members can be swapped for the real people of the test meetings ("Editar membros").
+  const membrosProjeto = () => {
+    const nomes = store.get("sgl-membros", null);
+    return nomes ? nomes.map((name) => ({ id: slug(name), name, foto_url: null, funcao: "" })) : SGL.membrosProjeto;
+  };
+  const nomesMembros = () => membrosProjeto().map((m) => m.name);
+  const projeto = { ...SGL.projeto };
   const USUARIO = SGL.usuario.name;
   const reunioesSalvas = () => store.get("sgl-reunioes", {});               // job id -> {titulo, autor, participantes, nomeModelo}
   const ultimosLinks = () => store.get("sgl-ultimo-link", {});              // projeto_id -> {link, quando}
   const presencas = () => store.get("sgl-presenca", {});                    // projeto_id -> members ticked last time
+  const contasSala = () => store.get("sgl-conta-sala", {});                 // projeto_id -> Teams account of the room
 
   // ----------------------------------------------------- models (gallery)
   // Everything is per project: each project has its own list of models (up to LIMITE_MODELOS), one of them
@@ -1188,65 +1293,201 @@
   // ------------------------------------------------- who is in the meeting
   // The names are the ones registered in the SGL project (full names), sent as `participants`: the minutes
   // list them instead of the Teams display names, and the AI uses them to complete names said in the meeting.
+  // Parte 2: each member also goes with external_id (their voice enrollment) and, when they speak through
+  // the room's computer, account = the room's Teams account: that is how the API knows the account is shared.
   let marcados = new Set();
+  let naSala = new Set();      // "Reunião mista": members in the room (the others join from home)
+  let externos = [];           // {nome, instituicao, sala}
+  let origem = "teams";        // "teams": Registrar reunião; "arquivo": Enviar gravação (always by voice)
+  const modo = () => (origem === "arquivo" ? "voice" : document.querySelector('input[name="modo"]:checked').value);
+  // Speaks through the room's account: everyone in "Todos em uma conta só", the ones "Na sala" in the mixed one.
+  const pelaSala = (sala) => modo() === "voice" || (modo() === "hybrid" && sala);
+
+  // Voice enrollments of the members and of the logged user: GET /speakers?external_id=...
+  const MIN_VOZ_S = 25; // SPEAKERS_MIN_TOTAL_S of the API: with less speech the enrollment is not used yet
+  let vozes = {};       // external_id -> speaker
+  let vozesErro = null; // the server has no voice enrollment (503) or did not answer
+  const vozPronta = (sp) => !!sp && !sp.stale && sp.samples.reduce((t, a) => t + a.speech_seconds, 0) >= MIN_VOZ_S;
+  async function carregarVozes() {
+    const ids = [...new Set([...membrosProjeto(), SGL.usuario].map(externalId))];
+    try {
+      const { speakers } = await api(`/speakers?${ids.map((id) => `external_id=${encodeURIComponent(id)}`).join("&")}&limit=500`);
+      vozes = Object.fromEntries(speakers.map((sp) => [sp.external_id, sp]));
+      vozesErro = null;
+    } catch (err) { vozes = {}; vozesErro = err.message; }
+    $("faixa-voz").classList.toggle("hidden", !!vozesErro || vozPronta(vozes[externalId(SGL.usuario)]));
+    if ($("modal-registrar").open) renderMembros();
+  }
+  function seloVoz(m) {
+    if (vozesErro) return `<span class="badge badge-ghost badge-xs" title="${esc(vozesErro)}">voz indisponível</span>`;
+    const sp = vozes[externalId(m)];
+    if (vozPronta(sp)) return '<span class="badge badge-success badge-soft badge-xs whitespace-nowrap">🎙 voz cadastrada</span>';
+    return `<button type="button" class="badge badge-warning badge-soft badge-xs cursor-pointer whitespace-nowrap" data-voz-de="${esc(m.id)}" title="Cadastrar a voz">${sp ? "voz incompleta" : "sem voz"}</button>`;
+  }
+  const localBotoes = (tipo, chave, sala) => `<span class="join self-start">
+      <button type="button" class="join-item btn btn-xs ${sala ? "btn-info" : ""}" data-local="${tipo}" data-chave="${esc(chave)}" data-sala="1">Na sala</button>
+      <button type="button" class="join-item btn btn-xs ${sala ? "" : "btn-info"}" data-local="${tipo}" data-chave="${esc(chave)}" data-sala="0">De casa</button></span>`;
+
   function renderMembros() {
-    $("membros").innerHTML = SGL.membrosProjeto.map(({ name: nome, funcao }) => {
-      const on = marcados.has(nome);
-      return `<label title="${esc(funcao || "")}" class="flex cursor-pointer items-center gap-3 rounded-md border px-4 py-3 text-sm transition ${on ? "border-info/50 bg-info/10" : "border-base-300 hover:border-base-content/30"}">
-        <input type="checkbox" class="checkbox checkbox-sm checkbox-info" data-membro="${esc(nome)}" ${on ? "checked" : ""}><span class="flex flex-col"><span>${esc(nome)}</span><span class="text-base-content/50 text-xs">${esc(SGL.instituicaoPadrao)}</span></span></label>`;
+    const hibrido = modo() === "hybrid";
+    $("membros").innerHTML = membrosProjeto().map((m) => {
+      const on = marcados.has(m.name);
+      // The badge matters only for who speaks through the room's account (the others are told apart by Teams).
+      const selo = modo() !== "teams" && (!hibrido || (on && naSala.has(m.name))) ? seloVoz(m) : "";
+      return `<label title="${esc(m.funcao || "")}" class="flex cursor-pointer flex-col gap-2 rounded-md border px-4 py-3 text-sm transition ${on ? "border-info/50 bg-info/10" : "border-base-300 hover:border-base-content/30"}">
+        <span class="flex items-center gap-3"><input type="checkbox" class="checkbox checkbox-sm checkbox-info" data-membro="${esc(m.name)}" ${on ? "checked" : ""}><span class="flex flex-1 flex-col"><span>${esc(m.name)}</span><span class="text-base-content/50 text-xs">${esc(SGL.instituicaoPadrao)}</span></span>${selo}</span>
+        ${hibrido && on ? localBotoes("membro", m.name, naSala.has(m.name)) : ""}</label>`;
     }).join("");
-    $("marcados").textContent = `${marcados.size} de ${projeto.membros.length} marcados`;
+    $("marcados").textContent = `${marcados.size} de ${membrosProjeto().length} marcados`;
+    renderAvisoVoz();
   }
   $("membros").addEventListener("change", (e) => {
     const nome = e.target.dataset.membro; if (!nome) return;
     if (e.target.checked) marcados.add(nome); else marcados.delete(nome);
     renderMembros();
   });
-  $("marcar-todos").addEventListener("click", () => { marcados = new Set(projeto.membros); renderMembros(); });
+  $("membros").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    e.preventDefault(); // a button inside the member's label must not tick the checkbox
+    if (b.dataset.local) { if (b.dataset.sala === "1") naSala.add(b.dataset.chave); else naSala.delete(b.dataset.chave); renderMembros(); }
+    if (b.dataset.vozDe) { const m = membrosProjeto().find((x) => String(x.id) === b.dataset.vozDe); if (m) abrirVoz(m); }
+  });
+  $("marcar-todos").addEventListener("click", () => { marcados = new Set(nomesMembros()); renderMembros(); });
   $("desmarcar").addEventListener("click", () => { marcados = new Set(); renderMembros(); });
-  // External participants: name and institution typed by hand, one row each.
-  let externos = [];
+  // External participants: name and institution typed by hand, one row each. They have no SGL user, so
+  // no voice enrollment: in the room they always come out as "Não identificado".
   function renderExternos() {
-    $("externos").innerHTML = externos.map((x, i) => `<div class="flex items-center gap-2">
+    const hibrido = modo() === "hybrid";
+    $("externos").innerHTML = externos.map((x, i) => `<div class="flex flex-wrap items-center gap-2">
         <input type="text" class="input input-bordered input-sm flex-1" placeholder="Nome" value="${esc(x.nome)}" data-externo="${i}" data-campo="nome" maxlength="200">
         <input type="text" class="input input-bordered input-sm w-48" placeholder="Instituição (ex.: Dell)" value="${esc(x.instituicao)}" data-externo="${i}" data-campo="instituicao" maxlength="120">
+        ${hibrido ? localBotoes("externo", i, x.sala) : ""}
         <button type="button" class="btn btn-ghost btn-sm btn-square" data-tirar-externo="${i}" aria-label="Remover">✕</button></div>`).join("");
+    renderAvisoVoz();
   }
   $("add-externo").addEventListener("click", () => {
-    externos.push({ nome: "", instituicao: "" });
+    externos.push({ nome: "", instituicao: "", sala: false });
     renderExternos();
     $("externos").querySelector(`[data-externo="${externos.length - 1}"][data-campo="nome"]`).focus();
   });
   $("externos").addEventListener("input", (e) => {
     const i = e.target.dataset.externo; if (i === undefined) return;
     externos[+i][e.target.dataset.campo] = e.target.value;
+    renderAvisoVoz();
   });
   $("externos").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-tirar-externo]"); if (!b) return;
-    externos.splice(+b.dataset.tirarExterno, 1); renderExternos();
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.tirarExterno !== undefined) externos.splice(+b.dataset.tirarExterno, 1);
+    else if (b.dataset.local) externos[+b.dataset.chave].sala = b.dataset.sala === "1";
+    else return;
+    renderExternos();
   });
-  // Sent as `participants`: {name, institution}; the minutes show "Nome (Instituição)".
-  const participantes = () => [
-    ...projeto.membros.filter((n) => marcados.has(n)).map((name) => ({ name, institution: SGL.instituicaoPadrao })),
-    ...externos.filter((x) => x.nome.trim()).map((x) => ({ name: x.nome.trim(), ...(x.instituicao.trim() ? { institution: x.instituicao.trim() } : {}) })),
-  ];
+  // Who speaks through the room's account without a voice ready: they will be "Não identificado".
+  function renderAvisoVoz() {
+    const el = $("aviso-voz");
+    const semVoz = modo() === "teams" || vozesErro ? [] : [
+      ...membrosProjeto().filter((m) => marcados.has(m.name) && pelaSala(naSala.has(m.name)) && !vozPronta(vozes[externalId(m)])),
+      ...externos.filter((x) => x.nome.trim() && pelaSala(x.sala)).map((x) => ({ name: x.nome.trim() })),
+    ];
+    el.classList.toggle("hidden", !semVoz.length);
+    const eu = semVoz.some((p) => p.name === USUARIO);
+    el.innerHTML = semVoz.length ? `<span class="flex-1">Quem não tem voz cadastrada aparece na ata como "Não identificado": ${esc(semVoz.map((p) => p.name).join(", "))}.</span>${eu ? '<button type="button" class="btn btn-xs flex-none whitespace-nowrap" data-minha-voz>Cadastrar minha voz agora</button>' : ""}` : "";
+  }
+
+  // Participation (step 3): sent as speaker_mode. The SGL always sends the mode it shows; "auto" is for other clients.
+  function aplicarModo() {
+    const comSala = origem === "teams" && modo() !== "teams";
+    $("bloco-conta").classList.toggle("hidden", !comSala);
+    $("bloco-consentimento").classList.toggle("hidden", modo() === "teams");
+    $("bloco-consentimento").classList.toggle("flex", modo() !== "teams");
+    renderMembros();
+    renderExternos();
+  }
+  $("modos").addEventListener("change", aplicarModo);
+
+  // Sent as `participants`: {name, institution, external_id, account}; the minutes show "Nome (Instituição)".
+  function participantes() {
+    const conta = origem === "teams" ? $("conta-sala").value.trim() : "";
+    const daSala = (sala) => (conta && pelaSala(sala) ? { account: conta } : {});
+    return [
+      ...membrosProjeto().filter((m) => marcados.has(m.name)).map((m) => ({
+        name: m.name, institution: SGL.instituicaoPadrao, external_id: externalId(m), ...daSala(naSala.has(m.name)),
+      })),
+      ...externos.filter((x) => x.nome.trim()).map((x) => ({
+        name: x.nome.trim(), ...(x.instituicao.trim() ? { institution: x.instituicao.trim() } : {}), ...daSala(x.sala),
+      })),
+    ];
+  }
+
+  // ------------------------------------------------- Minha voz (Parte 2)
+  // In the SGL each person enrolls only their own voice (the SGL server sends external_id = the logged user).
+  // In this simulation the badge of any member opens it too, to enroll the people of the test meetings.
+  function abrirVoz(pessoa) {
+    $("voz-frame").src = `/demo/voz?embed=1&external_id=${encodeURIComponent(externalId(pessoa))}&name=${encodeURIComponent(pessoa.name)}`;
+    $("modal-voz").showModal();
+  }
+  $("modal-voz").addEventListener("close", () => { $("voz-frame").src = "about:blank"; carregarVozes(); }); // stops the microphone
+  window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.tipo === "gravai-voz") carregarVozes(); });
+  document.addEventListener("click", (e) => { if (e.target.closest("[data-minha-voz]")) abrirVoz(SGL.usuario); });
+
+  // Only in the simulation: the project members (the SGL gives them).
+  function aplicarMembros() {
+    $("modal-membros").close();
+    marcados = new Set(nomesMembros()); naSala = new Set(nomesMembros());
+    renderMembros(); carregarVozes();
+  }
+  $("editar-membros").addEventListener("click", () => { $("membros-texto").value = nomesMembros().join("\n"); $("modal-membros").showModal(); });
+  $("membros-salvar").addEventListener("click", () => {
+    const nomes = [...new Set($("membros-texto").value.split("\n").map((n) => n.trim()).filter(Boolean))];
+    if (!nomes.length) return toast("Escreva pelo menos um nome.", "error");
+    store.set("sgl-membros", nomes); aplicarMembros();
+  });
+  $("membros-padrao").addEventListener("click", () => { localStorage.removeItem("sgl-membros"); aplicarMembros(); });
 
   // --------------------------------------------------- opening the dialog
-  function abrirRegistrar() {
+  // "Registrar reunião" (the bot records the Teams meeting) and "Enviar gravação" (an audio file) share it.
+  const DICA_TEAMS = $("rodape-dica").innerHTML;
+  const DICA_ARQUIVO = 'A ata fica pronta alguns minutos depois do envio. O GravAI guarda o áudio só para processar e <b class="text-base-content">apaga em 30 dias</b>.';
+  function abrirRegistrar(qual) {
+    origem = qual;
+    const arquivo = qual === "arquivo";
+    $("reg-titulo").textContent = arquivo ? "Enviar gravação" : "Registrar reunião";
+    $("reg-sub").textContent = arquivo
+      ? "Envie o áudio de uma reunião gravada fora do Teams: o GravAI transcreve, reconhece as vozes e entrega a ata."
+      : "O GravAI entra na reunião do Teams, grava e entrega a ata para você revisar.";
+    $("bloco-link").classList.toggle("hidden", arquivo);
+    $("bloco-arquivo").classList.toggle("hidden", !arquivo);
+    $("bloco-arquivo").classList.toggle("grid", arquivo);
+    $("passo-participacao").classList.toggle("hidden", arquivo);
+    $("nota-arquivo").classList.toggle("hidden", !arquivo);
+    $("n-quem").textContent = arquivo ? "3" : "4";
+    $("rodape-dica").innerHTML = arquivo ? DICA_ARQUIVO : DICA_TEAMS;
+    $("enviar-rotulo").textContent = arquivo ? "Enviar e gerar a ata" : "Convidar bot para a reunião";
+
     tituloEditado = false;
-    $("link").value = ""; externos = []; renderExternos();
+    $("link").value = ""; $("audio").value = "";
+    $("data-audio").value = new Date().toLocaleDateString("sv"); // today, YYYY-MM-DD in local time
+    externos = [];
     document.querySelector('input[name="idioma"][value="pt"]').checked = true;
-    marcados = new Set(presencas()[projeto.id] || projeto.membros);
+    document.querySelector('input[name="modo"][value="teams"]').checked = true;
+    $("conta-sala").value = contasSala()[projeto.id] || "";
+    $("consentimento-voz").checked = false;
+    const nomes = nomesMembros();
+    marcados = new Set((presencas()[projeto.id] || nomes).filter((n) => nomes.includes(n)));
+    naSala = new Set(nomes);
     previaAberta = false;
     temporario = null;            // an unsaved model lasts one registration
     escolha = escolhaInicial();   // the project's default (or its first model)
     mostrarTela("registrar");
-    renderMembros();
+    $("form").querySelector(".corpo").scrollTop = 0; // opens at the top, also after a previous scroll
+    aplicarModo();
     renderUltimoLink();
     onModelChange();
     $("modal-registrar").showModal();
+    carregarVozes();
   }
-  $("abrir-registrar").addEventListener("click", abrirRegistrar);
+  $("abrir-registrar").addEventListener("click", () => abrirRegistrar("teams"));
+  $("abrir-enviar").addEventListener("click", () => abrirRegistrar("arquivo"));
   document.querySelectorAll("[data-fechar]").forEach((b) => b.addEventListener("click", () => $("modal-registrar").close()));
 
   // --------------------------------------------------- building a request
@@ -1259,35 +1500,61 @@
   function header() {
     return { projeto: projeto.nome }; // date and time come from the recording
   }
+  // POST /minutes/from-audio: multipart with the file and the same JSON as the other routes (field "request").
+  // The SGL server streams the file to the GravAI (never loading it whole in memory).
+  function enviarAudio(pedido) {
+    const [ano, mes, dia] = $("data-audio").value.split("-");
+    const corpo = new FormData();
+    corpo.append("file", $("audio").files[0]);
+    corpo.append("request", JSON.stringify({ ...pedido, header: { projeto: projeto.nome, data: `${dia}/${mes}/${ano}` } }));
+    return api("/minutes/from-audio", { method: "POST", body: corpo });
+  }
+  // What is missing before sending, or null.
+  function faltando() {
+    const arquivo = origem === "arquivo";
+    if (!$("titulo").value.trim()) return "Dê um título para a ata.";
+    if (!arquivo && !/teams\.(live|microsoft)\.com/i.test($("link").value.trim())) return "Use o link de uma reunião do Microsoft Teams.";
+    if (arquivo && !$("audio").files[0]) return "Escolha o arquivo de áudio da reunião.";
+    if (arquivo && !$("data-audio").value) return "Informe a data da reunião.";
+    if (!modelBlock()) return "Escolha um modelo de ata ou crie um em + Novo modelo.";
+    if (!arquivo && modo() !== "teams" && !$("conta-sala").value.trim()) return "Escreva o nome da conta da sala no Teams.";
+    if (modo() === "hybrid" && !participantes().some((p) => p.account)) return 'Marque quem está "Na sala".';
+    if (modo() !== "teams" && !$("consentimento-voz").checked) return "Confirme que os presentes foram avisados e concordam.";
+    return null;
+  }
 
   $("form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const erro = faltando();
+    if (erro) return toast(erro, "error");
+    const arquivo = origem === "arquivo";
     const titulo = $("titulo").value.trim();
     const link = $("link").value.trim();
-    if (!titulo) return toast("Dê um título para a ata.", "error");
-    if (!/teams\.(live|microsoft)\.com/i.test(link)) return toast("Use o link de uma reunião do Microsoft Teams.", "error");
-    const block = modelBlock();
-    if (!block) return toast("Escolha um modelo de ata ou crie um em + Novo modelo.", "error");
     const pessoas = participantes();
     const language = document.querySelector('input[name="idioma"]:checked')?.value || "pt";
-    const body = { project_id: projeto.id, header: header(), meeting_url: link, language, ...block, ...(pessoas.length ? { participants: pessoas } : {}) };
+    const pedido = { project_id: projeto.id, language, speaker_mode: modo(), ...modelBlock(), ...(pessoas.length ? { participants: pessoas } : {}) };
     const btn = $("enviar");
     btn.disabled = true;
+    if (arquivo) $("enviar-rotulo").textContent = "Enviando…";
     try {
-      const job = await postJson("/minutes/record-and-generate", body);
+      const job = arquivo
+        ? await enviarAudio(pedido)
+        : await postJson("/minutes/record-and-generate", { ...pedido, header: header(), meeting_url: link });
       const salvas = reunioesSalvas();
-      salvas[job.id] = { titulo, autor: USUARIO, participantes: pessoas.map((p) => p.name), nomeModelo: opcaoAtual()?.nome };
+      salvas[job.id] = { titulo, autor: USUARIO, participantes: pessoas.map((p) => p.name), nomeModelo: opcaoAtual()?.nome, modo: arquivo ? "arquivo" : modo() };
       store.set("sgl-reunioes", salvas);
-      const links = ultimosLinks(); links[projeto.id] = { link, quando: new Date().toISOString() }; store.set("sgl-ultimo-link", links);
+      if (!arquivo) { const links = ultimosLinks(); links[projeto.id] = { link, quando: new Date().toISOString() }; store.set("sgl-ultimo-link", links); }
+      if (!arquivo && modo() !== "teams") { const c = contasSala(); c[projeto.id] = $("conta-sala").value.trim(); store.set("sgl-conta-sala", c); }
       const p = presencas(); p[projeto.id] = [...marcados]; store.set("sgl-presenca", p);
       $("modal-registrar").close();
       pagina = 1;
       loadAtas();
-      toast('O bot está entrando. Admita o "GravAI Bot" na sala de espera do Teams.', "success");
+      toast(arquivo ? "Gravação enviada. A ata fica pronta em alguns minutos." : 'O bot está entrando. Admita o "GravAI Bot" na sala de espera do Teams.', "success");
     } catch (err) {
       toast(err.message, "error");
     } finally {
       btn.disabled = false;
+      if (arquivo) $("enviar-rotulo").textContent = "Enviar e gerar a ata";
     }
   });
 
@@ -1307,6 +1574,8 @@
     empty_transcript: { msg: "Nenhuma fala reconhecida", detalhe: "A reunião foi gravada, mas a transcrição não reconheceu nenhuma fala (áudio muito baixo ou só ruído).", acao: "transcrever" },
     llm_unreachable: { msg: "Não foi possível gerar a ata", detalhe: "O serviço de IA não respondeu. A transcrição está guardada: dá para gerar a ata de novo.", acao: "gerar" },
     llm_invalid_response: { msg: "Não foi possível gerar a ata", detalhe: "A IA respondeu num formato que não deu para transformar em ata. A transcrição está guardada: dá para gerar a ata de novo.", acao: "gerar" },
+    speaker_models_unavailable: { msg: "Reconhecimento de voz indisponível", detalhe: "O servidor do GravAI não tem os modelos de reconhecimento de voz instalados. A gravação está guardada; avise o responsável pelo GravAI.", acao: null },
+    diarization_failed: { msg: "Erro ao reconhecer as vozes", detalhe: "A reunião foi gravada, mas o reconhecimento de quem falou deu erro. A gravação está guardada: dá para processar de novo.", acao: "transcrever" },
     internal: { msg: "Erro interno no GravAI", detalhe: "Um erro inesperado no GravAI (por exemplo, o servidor reiniciou no meio do processo).", acao: null },
   };
   const ACAO = {
@@ -1318,14 +1587,26 @@
   let pagina = 1;
   let timer = null;
 
+  // How the speakers were told apart (column "Participação" and "Ver ata"): what the person chose, saved
+  // with the meeting; for older rows, the mode the API used.
+  const PARTICIPACAO = {
+    teams: "👤 Cada um na sua conta",
+    voice: "👥 Todos em uma conta só",
+    hybrid: "👤👥 Reunião mista",
+    arquivo: "⬆ Gravação enviada",
+  };
+  const participacaoDe = (j) => reunioesSalvas()[j.id]?.modo || (j.kind === "from_audio" ? "arquivo" : j.result?.speaker_mode || "teams");
+  const pelaVoz = (j) => participacaoDe(j) !== "teams";
+
   function etapa(j) {
     if (j.status === "done") return { n: 7, rotulo: "Ata disponível" };
+    if (j.kind === "from_audio" && j.status === "queued") return { n: 3, rotulo: "Na fila para transcrever" }; // no bot
     if (j.status === "queued" || j.status === "failed") return { n: 1, rotulo: "Bot entrando…" };
     switch (j.stage) {
       case "joining": return { n: 1, rotulo: "Aguardando admissão" };
       case "recording": return { n: 2, rotulo: "Gravando", gravando: true };
       case "waiting": return { n: 3, rotulo: "Na fila para transcrever" };
-      case "transcribing": case "normalizing": return { n: 4, rotulo: "Transcrevendo" };
+      case "transcribing": case "normalizing": return { n: 4, rotulo: pelaVoz(j) ? "Transcrevendo e reconhecendo as vozes" : "Transcrevendo" };
       case "generating": return { n: 5, rotulo: "Escrevendo a ata" };
       case "rendering": return { n: 6, rotulo: "Montando o Word" };
       default: return { n: 1, rotulo: "Bot entrando…" };
@@ -1373,6 +1654,7 @@
       <td><div class="font-semibold">${esc(titulo)}</div><div class="text-base-content/60 text-xs">por ${esc(salvo.autor || USUARIO)}</div></td>
       <td class="whitespace-nowrap"><div>${esc(dataLinha1)}</div><div class="text-base-content/60 text-xs">${esc(dataLinha2)}</div></td>
       <td>${avatares(salvo.participantes || j.participants)}</td>
+      <td><span class="badge badge-ghost badge-sm whitespace-nowrap">${PARTICIPACAO[participacaoDe(j)] || PARTICIPACAO.teams}</span></td>
       <td>${ata}</td>
       <td>${acao}</td></tr>`;
   }
@@ -1441,7 +1723,12 @@
         await api(`/minutes/jobs/${b.dataset.refazer}/retry`, { method: "POST" });
         toast(ACAO[b.dataset.acao].ok, "success");
         loadAtas();
-      } catch (err) { toast(err.message, "error"); b.disabled = false; }
+      } catch (err) {
+        // The audio is deleted 30 days after the meeting (RECORDING_RETENTION_DAYS): 409 recording_expired.
+        const expirou = err.message.startsWith("recording_expired");
+        toast(expirou ? "A gravação desta reunião já foi apagada (o GravAI guarda o áudio por 30 dias). Não dá para processar de novo." : err.message, "error");
+        b.disabled = false;
+      }
     }
   });
 
@@ -1601,8 +1888,40 @@
   // --------------------------------------------------- minutes viewer
   // "Ver ata" draws the Word file in the page instead of a second layout of the same minutes, so the person
   // reads exactly what they download. Editing happens in Word.
+  // "Quem falou" (Parte 2): each voice or account, its speaking time and whether it got a name.
+  const AVISO_VOZ = {
+    no_enrolled_speakers: "Ninguém da lista tinha voz cadastrada: as vozes da sala ficaram como \"Não identificado\".",
+    enrollment_too_short: "Algum cadastro de voz tinha menos de 25 s de fala e não foi usado.",
+    shared_account_not_found: "A conta da sala não apareceu na reunião (o nome no Teams era outro?): as vozes foram reconhecidas na gravação inteira.",
+    possible_shared_account: "Havia mais pessoas na lista do que contas falando: talvez alguém estivesse na conta de outra pessoa.",
+    main_track_not_found: "Faltou parte da gravação para separar as contas.",
+    vad_windows_unavailable: "Faltou parte da gravação para separar as contas.",
+  };
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  function renderQuemFalou(job) {
+    const el = $("ata-quem-falou");
+    const falantes = job?.result?.speakers || [];
+    if (!falantes.length) { el.className = "hidden"; el.innerHTML = ""; return; }
+    const maior = Math.max(...falantes.map((f) => f.seconds), 1);
+    const linhas = [...falantes].sort((a, b) => b.seconds - a.seconds).map((f) => `
+      <div class="grid grid-cols-[minmax(7rem,13rem)_1fr_3rem] items-center gap-3 text-sm">
+        <span class="truncate ${f.identified ? "" : "text-warning font-semibold"}" title="${esc(f.name)}">${esc(f.name)}</span>
+        <span class="bg-base-300 block h-2 rounded"><span class="${f.identified ? "bg-info" : "bg-warning"} block h-2 rounded" style="width:${((100 * f.seconds) / maior).toFixed(1)}%"></span></span>
+        <span class="text-base-content/60 text-right font-mono text-xs">${mmss(f.seconds)}</span>
+      </div>`).join("");
+    const dica = falantes.some((f) => !f.identified)
+      ? '<p class="text-base-content/60 mt-3 text-xs">"Não identificado": alguém sem voz cadastrada ou com a voz pouco parecida com o cadastro.</p>' : "";
+    const avisos = [...new Set((job.result.speaker_warnings || []).map((w) => AVISO_VOZ[w]).filter(Boolean))]
+      .map((a) => `<p class="text-warning mt-1 text-xs">${esc(a)}</p>`).join("");
+    el.className = "bg-base-200 mb-4 rounded-md p-4";
+    el.innerHTML = `<div class="mb-3 flex flex-wrap items-center justify-between gap-2"><span class="font-semibold">Quem falou</span>
+      <span class="badge badge-ghost badge-sm">${PARTICIPACAO[participacaoDe(job)] || ""}</span></div>
+      <div class="space-y-2">${linhas}</div>${dica}${avisos}`;
+  }
+
   async function verAta(id) {
     $("ata-titulo").textContent = reunioesSalvas()[id]?.titulo || "Ata";
+    renderQuemFalou(jobs.find((j) => j.id === id));
     $("ata-baixar").onclick = (e) => abrirBaixar($("menu-baixar-ata"), e.currentTarget, id);
     const folha = $("ata-folha");
     folha.innerHTML = '<div class="flex justify-center py-16"><span class="loading loading-spinner loading-md"></span></div>';
@@ -1626,6 +1945,7 @@
       toast(err.message, "error");
     }
     loadAtas();
+    carregarVozes(); // the "Cadastrar minha voz" banner
   })();
 })();
 </script>

@@ -55,3 +55,26 @@ def test_sgl_tab_page_is_served_and_uses_the_integration_routes():
         "X-API-Key",
     ):
         assert path in html
+
+
+def test_sgl_tab_page_has_the_speaker_identification_flow():
+    html = client().get("/demo/sgl").text
+    for piece in (
+        "/minutes/from-audio",  # "Enviar gravação"
+        "/speakers?",  # voice badges and the "Cadastrar minha voz" banner
+        "/demo/voz?embed=1",  # "Minha voz" dialog
+        "speaker_mode",
+        "external_id",
+        'value="voice"',
+        'value="hybrid"',
+        "recording_expired",
+    ):
+        assert piece in html
+
+
+def test_voice_enrollment_page_records_one_session_and_posts_to_speakers():
+    response = client().get("/demo/voz")
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/html")
+    html = response.text
+    for piece in ("MediaRecorder", "pause()", "resume()", '"/speakers"', "consent_version", "X-API-Key", "DELETE"):
+        assert piece in html

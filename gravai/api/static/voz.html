@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="business">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cadastro de voz</title>
+<!-- Same look as the SGL and /demo/sgl: Tailwind + daisyUI 5, theme "business", font Figtree. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5.0.35/daisyui.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5.0.35/themes.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.5"></script>
+<style>
+  html { font-size: 17px; }
+  body { font-family: Figtree, ui-sans-serif, system-ui, sans-serif; }
+  .nivel { height: 6px; border-radius: 3px; background: color-mix(in oklab, var(--color-base-content) 15%, transparent); overflow: hidden; }
+  .nivel > span { display: block; height: 100%; width: 0; background: var(--color-success); transition: width .08s linear; }
+  /* Inside the "Minha voz" dialog of /demo/sgl (?embed=1): no page frame, no list of everyone. */
+  .embed main { padding: 0; max-width: none; }
+  .embed .so-pagina { display: none; }
+  .embed .card { box-shadow: none; }
+</style>
+</head>
+<body class="bg-base-200 min-h-screen">
+<!--
+  Voice enrollment (POST /speakers), for tests and to enroll the people of the evaluation meetings before
+  the SGL has its "Minha voz" screen. One recording session (read text -> pause -> free speech) makes one
+  file; the API measures the speech, keeps only the encrypted voice vector and deletes the audio.
+  /demo/voz?external_id=...&name=... fills the person; &embed=1 is the dialog inside /demo/sgl.
+  The /speakers routes need the API key (X-API-Key): the server of the SGL calls them in production.
+-->
+<main class="mx-auto max-w-3xl px-4 py-8">
+  <div class="card bg-base-100 shadow-xl">
+    <div class="card-body gap-6 p-8">
+      <div class="so-pagina">
+        <h1 class="text-2xl font-semibold">Cadastro de voz</h1>
+        <p class="text-base-content/70 mt-1 text-sm">Com a voz cadastrada, o GravAI reconhece quem falou mesmo quando várias pessoas usam a mesma conta do Teams (por exemplo, o computador da sala).</p>
+      </div>
+
+      <!-- Who -->
+      <section class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <label class="form-control">
+          <span class="label-text mb-2 text-sm">Nome <span class="text-error">*</span></span>
+          <input id="nome" type="text" class="input input-bordered w-full" maxlength="200" placeholder="Ex.: Ana Lima">
+        </label>
+        <label class="form-control">
+          <span class="label-text mb-2 text-sm">Identificador <span class="text-base-content/50">(no SGL, o usuário)</span></span>
+          <input id="ext" type="text" class="input input-bordered w-full" maxlength="100" placeholder="Ex.: sgl-5">
+        </label>
+      </section>
+
+      <!-- Current status of this person -->
+      <section id="status" class="hidden"></section>
+
+      <!-- Term -->
+      <section class="bg-base-200 rounded-md p-4 text-sm">
+        <div class="font-semibold">Termo de cadastro de voz <span class="text-base-content/50 font-normal">(termo-voz-v2-2026-12-15)</span></div>
+        <ul class="text-base-content/80 mt-2 list-disc space-y-1 pl-5">
+          <li>A voz e o vetor numérico extraído dela são dados pessoais sensíveis (LGPD, art. 5º, II).</li>
+          <li>Serve só para indicar quem falou nas atas; nada de frequência, desempenho ou autenticação.</li>
+          <li>O áudio do cadastro é apagado logo depois da extração; fica só o vetor, cifrado, no servidor do laboratório, até você pedir a remoção ("Apagar minha voz").</li>
+          <li>Sem cadastro, suas falas aparecem como "Não identificado". Não cadastrar não traz nenhum prejuízo.</li>
+        </ul>
+        <label class="mt-3 flex cursor-pointer items-start gap-3">
+          <input id="consentimento" type="checkbox" class="checkbox checkbox-sm checkbox-info mt-0.5">
+          <span>Li o termo de consentimento e autorizo o cadastro da minha voz.</span>
+        </label>
+      </section>
+
+      <!-- Recording: one MediaRecorder session, paused between the two parts -->
+      <section>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-semibold" id="parte-titulo">Parte 1 de 2 · Leia o texto em voz alta</span>
+          <span class="font-mono text-sm" id="relogio">00:00</span>
+        </div>
+        <blockquote id="parte-texto" class="border-info bg-base-200 mt-3 rounded-md border-l-4 p-4 text-lg leading-relaxed">
+          "Hoje é um bom dia para registrar a minha voz no laboratório. Vou ler este texto com calma, no meu ritmo normal: a reunião começa às nove horas, discutimos o cronograma, as tarefas da semana e os próximos passos do projeto. Quatro pessoas chegaram cedo e trouxeram café, bolo e uma lista de dúvidas."
+        </blockquote>
+        <div class="nivel mt-3" aria-hidden="true"><span id="nivel"></span></div>
+        <p class="text-base-content/60 mt-2 text-xs">Num lugar silencioso, a 30–50 cm do microfone, com a voz de sempre. Cerca de 15 s em cada parte.</p>
+        <div class="mt-4 flex flex-wrap gap-2">
+          <button type="button" id="gravar" class="btn btn-error">● Começar a gravar</button>
+          <button type="button" id="pausar" class="btn btn-outline hidden">Pausar e ir para a fala livre</button>
+          <button type="button" id="continuar" class="btn btn-error hidden">● Continuar gravando</button>
+          <button type="button" id="concluir" class="btn btn-primary hidden">Concluir</button>
+          <button type="button" id="descartar" class="btn btn-ghost hidden">Gravar de novo</button>
+        </div>
+        <audio id="ouvir" controls class="mt-4 hidden w-full"></audio>
+        <details class="mt-4 text-sm">
+          <summary class="text-base-content/70 cursor-pointer">Ou enviar um arquivo de áudio já gravado</summary>
+          <input id="arquivo" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm" class="file-input file-input-bordered file-input-sm mt-3 w-full">
+        </details>
+      </section>
+
+      <div class="flex flex-wrap items-center justify-end gap-3">
+        <label id="substituir-bloco" class="mr-auto hidden cursor-pointer items-center gap-2 text-sm">
+          <input id="substituir" type="checkbox" class="checkbox checkbox-sm"> Substituir as amostras que já existem
+        </label>
+        <button type="button" id="enviar" class="btn btn-primary" disabled>Enviar</button>
+      </div>
+      <div id="resultado" class="hidden"></div>
+
+      <!-- Everyone enrolled (organizer of the evaluation meetings) -->
+      <section class="so-pagina border-base-300 border-t pt-6">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold">Pessoas com voz cadastrada</span>
+          <button type="button" id="atualizar" class="btn btn-ghost btn-sm">Atualizar</button>
+        </div>
+        <div id="todos" class="mt-3 text-sm"></div>
+      </section>
+    </div>
+  </div>
+</main>
+<div class="toast toast-end z-50" id="toasts"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const segundos = (s) => `${Math.round(s).toLocaleString("pt-BR")} s`;
+  const toast = (msg, kind = "info") => {
+    const el = document.createElement("div");
+    el.className = `alert alert-${kind === "error" ? "error" : kind === "success" ? "success" : "info"}`;
+    el.innerHTML = `<span>${esc(msg)}</span>`;
+    $("toasts").appendChild(el);
+    setTimeout(() => el.remove(), 6000);
+  };
+
+  const CONSENT_VERSION = "termo-voz-v2-2026-12-15";
+  const MIN_TOTAL_S = 25;  // SPEAKERS_MIN_TOTAL_S of the API: below it the enrollment is not used yet
+  const params = new URLSearchParams(location.search);
+  const EMBED = params.get("embed") === "1";
+  if (EMBED) document.documentElement.classList.add("embed");
+  $("nome").value = params.get("name") || "";
+  $("ext").value = params.get("external_id") || "";
+  if (EMBED) { $("nome").readOnly = true; $("ext").readOnly = true; }  // the SGL user: only their own voice
+
+  // ------------------------------------------------------------------ API
+  // Same key handling as /demo/sgl: asked on the first 401, kept in this tab only (sessionStorage is
+  // shared with the page that opened the dialog, so the key is asked once).
+  const KEY_STORE = "gravai-api-key";
+  const readKey = () => { try { return sessionStorage.getItem(KEY_STORE) || ""; } catch { return ""; } };
+  const saveKey = (k) => { try { sessionStorage.setItem(KEY_STORE, k); } catch { /* ask again next time */ } };
+  async function authFetch(path, options = {}) {
+    const send = () => fetch(path, { ...options, headers: { ...(options.headers || {}), ...(readKey() ? { "X-API-Key": readKey() } : {}) } });
+    let res = await send();
+    if (res.status === 401) {
+      const k = window.prompt("Esta API pede uma chave de acesso (API_KEY do servidor):");
+      if (k) { saveKey(k.trim()); res = await send(); }
+    }
+    return res;
+  }
+  // /speakers errors come as {"detail": {"code", "message", ...}}: one message per code.
+  const MENSAGEM = {
+    consent_required: () => "Marque o termo de consentimento para cadastrar a voz.",
+    sample_too_short: (d) => `Fale um pouco mais: detectamos ${segundos(d.speech_seconds || 0)} de fala e o mínimo é ${segundos(d.min_seconds || 10)}.`,
+    sample_too_long: () => "A gravação passou de 2 minutos. Grave de novo, mais curta.",
+    invalid_audio: () => "Não deu para ler esse áudio. Grave de novo ou envie outro arquivo.",
+    file_too_large: () => "O arquivo é grande demais (máximo 20 MB).",
+    too_many_samples: () => 'Você já tem 3 amostras. Marque "Substituir as amostras que já existem" ou apague uma.',
+    speaker_not_found: () => "Cadastro não encontrado.",
+    sample_not_found: () => "Amostra não encontrada.",
+    speaker_store_unconfigured: () => "O cadastro de voz não está configurado neste servidor (falta a chave de cifra).",
+    speaker_models_unavailable: () => "Os modelos de voz não estão instalados neste servidor.",
+  };
+  class ApiError extends Error {
+    constructor(status, detail) {
+      const code = detail?.code;
+      const text = code && MENSAGEM[code] ? MENSAGEM[code](detail) : typeof detail === "string" ? detail : detail?.message || `HTTP ${status}`;
+      super(text);
+      this.status = status; this.code = code;
+    }
+  }
+  async function api(path, options) {
+    const res = await authFetch(path, options);
+    const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+    if (!res.ok) throw new ApiError(res.status, data?.detail);
+    return data;
+  }
+  // Tells /demo/sgl (the dialog's page) that this person's voice changed, so it refreshes the badges.
+  const avisarPagina = () => { if (EMBED && window.parent !== window) window.parent.postMessage({ tipo: "gravai-voz", external_id: $("ext").value.trim() }, location.origin); };
+
+  // ------------------------------------------------------------ status
+  let atual = null; // the enrolled person with this external_id, or null
+  const ext = () => $("ext").value.trim();
+  async function carregarStatus() {
+    atual = null;
+    if (ext()) {
+      try { atual = (await api(`/speakers?external_id=${encodeURIComponent(ext())}`)).speakers[0] || null; }
+      catch (err) { renderStatus(err.message); return; }
+    }
+    renderStatus();
+  }
+  function renderStatus(erro) {
+    const el = $("status");
+    $("substituir-bloco").classList.toggle("hidden", !atual);
+    $("substituir-bloco").classList.toggle("flex", !!atual);
+    if (erro) { el.className = "alert alert-warning alert-soft text-sm"; el.textContent = erro; return; }
+    if (!atual) { el.className = "hidden"; return; }
+    if (!$("nome").value.trim()) $("nome").value = atual.name;
+    const total = atual.samples.reduce((s, a) => s + a.speech_seconds, 0);
+    const pronta = total >= MIN_TOTAL_S && !atual.stale;
+    const quando = new Date(atual.consent_at).toLocaleDateString("pt-BR");
+    el.className = "bg-base-200 rounded-md p-4 text-sm";
+    el.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="font-semibold">${pronta ? "🎙 Voz cadastrada" : "🎙 Cadastro incompleto"} <span class="text-base-content/60 font-normal">desde ${esc(quando)} · ${atual.samples.length} ${atual.samples.length === 1 ? "amostra" : "amostras"}, ${segundos(total)} de fala</span></span>
+        <button type="button" class="btn btn-sm btn-error btn-outline" data-apagar-tudo>Apagar minha voz</button>
+      </div>
+      ${pronta ? "" : `<p class="text-warning mt-2">${atual.stale ? "O cadastro foi feito com um modelo de voz antigo: grave de novo." : `Grave mais uma amostra para chegar a ${MIN_TOTAL_S} s de fala.`}</p>`}
+      <ul class="mt-3 space-y-1">${atual.samples.map((a, i) => `
+        <li class="flex items-center justify-between gap-2"><span>Amostra ${i + 1} · ${segundos(a.speech_seconds)} · ${new Date(a.created_at).toLocaleDateString("pt-BR")}</span>
+        <button type="button" class="btn btn-ghost btn-xs" data-apagar-amostra="${esc(a.id)}">Apagar</button></li>`).join("")}</ul>`;
+  }
+  $("status").addEventListener("click", async (e) => {
+    const b = e.target.closest("button"); if (!b || !atual) return;
+    if (b.dataset.apagarTudo !== undefined) {
+      if (!confirm("Apagar sua voz? O vetor e todas as amostras são apagados do servidor.")) return;
+      try { await api(`/speakers/${atual.id}`, { method: "DELETE" }); toast("Voz apagada.", "success"); }
+      catch (err) { toast(err.message, "error"); }
+    } else if (b.dataset.apagarAmostra) {
+      try { await api(`/speakers/${atual.id}/samples/${b.dataset.apagarAmostra}`, { method: "DELETE" }); }
+      catch (err) { toast(err.message, "error"); }
+    } else return;
+    avisarPagina(); carregarStatus(); carregarTodos();
+  });
+  $("ext").addEventListener("change", carregarStatus);
+
+  // --------------------------------------------------------- recording
+  // One MediaRecorder session: start -> read the text -> pause -> free speech -> resume ... stop. One file.
+  let gravador = null, partes = [], gravado = null, audioCtx = null, fluxo = null;
+  let decorrido = 0, inicioTrecho = 0, tique = null;
+  const TEXTO_LIDO = $("parte-texto").innerHTML;
+  const mostrar = (ids) => ["gravar", "pausar", "continuar", "concluir", "descartar"].forEach((id) => $(id).classList.toggle("hidden", !ids.includes(id)));
+  const relogio = () => {
+    const s = Math.floor((decorrido + (inicioTrecho ? Date.now() - inicioTrecho : 0)) / 1000);
+    $("relogio").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  };
+  function medirNivel(stream) {
+    audioCtx = new AudioContext();
+    const analisador = audioCtx.createAnalyser();
+    analisador.fftSize = 512;
+    audioCtx.createMediaStreamSource(stream).connect(analisador);
+    const dados = new Uint8Array(analisador.fftSize);
+    const passo = () => {
+      if (!audioCtx) return;
+      analisador.getByteTimeDomainData(dados);
+      const pico = dados.reduce((m, v) => Math.max(m, Math.abs(v - 128)), 0) / 128;
+      $("nivel").style.width = `${Math.min(100, pico * 140)}%`;
+      requestAnimationFrame(passo);
+    };
+    passo();
+  }
+  function pararMicrofone() {
+    fluxo?.getTracks().forEach((t) => t.stop()); fluxo = null;
+    audioCtx?.close(); audioCtx = null;
+    $("nivel").style.width = "0";
+    clearInterval(tique);
+  }
+  function parte(n) {
+    $("parte-titulo").textContent = n === 1 ? "Parte 1 de 2 · Leia o texto em voz alta" : "Parte 2 de 2 · Fale livremente";
+    $("parte-texto").innerHTML = n === 1 ? TEXTO_LIDO : "O que você fez no projeto na última semana? Conte com as suas palavras, como numa reunião.";
+  }
+  $("gravar").addEventListener("click", async () => {
+    try { fluxo = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false } }); }
+    catch { toast("O navegador não deu acesso ao microfone.", "error"); return; }
+    const tipo = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
+    gravador = new MediaRecorder(fluxo, tipo ? { mimeType: tipo } : undefined);
+    partes = [];
+    gravador.ondataavailable = (e) => { if (e.data.size) partes.push(e.data); };
+    gravador.onstop = () => {
+      const mime = gravador.mimeType || "audio/webm";
+      gravado = new File(partes, `voz.${mime.includes("ogg") ? "ogg" : mime.includes("mp4") ? "m4a" : "webm"}`, { type: mime });
+      $("ouvir").src = URL.createObjectURL(gravado); $("ouvir").classList.remove("hidden");
+      $("arquivo").value = "";
+      atualizarEnviar();
+    };
+    gravador.start();
+    medirNivel(fluxo);
+    decorrido = 0; inicioTrecho = Date.now(); tique = setInterval(relogio, 250);
+    gravado = null; $("ouvir").classList.add("hidden"); $("resultado").classList.add("hidden");
+    parte(1); mostrar(["pausar", "concluir"]);
+  });
+  $("pausar").addEventListener("click", () => {
+    gravador.pause(); decorrido += Date.now() - inicioTrecho; inicioTrecho = 0; relogio();
+    parte(2); mostrar(["continuar", "concluir"]);
+  });
+  $("continuar").addEventListener("click", () => {
+    gravador.resume(); inicioTrecho = Date.now(); mostrar(["concluir"]);
+  });
+  $("concluir").addEventListener("click", () => {
+    if (inicioTrecho) decorrido += Date.now() - inicioTrecho;
+    inicioTrecho = 0; relogio();
+    gravador.stop(); pararMicrofone();
+    parte(1); mostrar(["descartar"]);
+  });
+  $("descartar").addEventListener("click", () => {
+    gravado = null; $("ouvir").classList.add("hidden"); $("relogio").textContent = "00:00";
+    mostrar(["gravar"]); atualizarEnviar();
+  });
+  $("arquivo").addEventListener("change", () => {
+    gravado = $("arquivo").files[0] || null;
+    $("ouvir").classList.add("hidden");
+    atualizarEnviar();
+  });
+
+  // ------------------------------------------------------------ send
+  const atualizarEnviar = () => { $("enviar").disabled = !gravado; };
+  $("enviar").addEventListener("click", async () => {
+    const nome = $("nome").value.trim();
+    if (!nome) return toast("Escreva o nome.", "error");
+    if (!$("consentimento").checked) return toast(MENSAGEM.consent_required(), "error");
+    const corpo = new FormData();
+    corpo.append("file", gravado);
+    corpo.append("name", nome);
+    if (ext()) corpo.append("external_id", ext());
+    corpo.append("kind", $("arquivo").files.length ? "livre" : "misto");
+    corpo.append("consent", "true");
+    corpo.append("consent_version", CONSENT_VERSION);
+    corpo.append("replace", $("substituir").checked ? "true" : "false");
+    const b = $("enviar"); b.disabled = true; b.innerHTML = '<span class="loading loading-spinner loading-xs"></span> Analisando a voz…';
+    try {
+      const r = await api("/speakers", { method: "POST", body: corpo });
+      mostrarResultado(r);
+      gravado = null; $("ouvir").classList.add("hidden"); $("arquivo").value = ""; $("substituir").checked = false;
+      mostrar(["gravar"]); $("relogio").textContent = "00:00";
+      if (!ext()) $("ext").value = r.external_id || "";
+      avisarPagina(); carregarStatus(); carregarTodos();
+    } catch (err) {
+      const el = $("resultado");
+      el.className = "alert alert-error alert-soft text-sm"; el.textContent = err.message;
+    } finally {
+      b.innerHTML = "Enviar"; atualizarEnviar();
+    }
+  });
+  function mostrarResultado(r) {
+    const avisos = [];
+    if (r.warnings.includes("enrollment_incomplete")) avisos.push(`Grave mais uma amostra para chegar a ${MIN_TOTAL_S} s de fala; até lá o cadastro não é usado nas reuniões.`);
+    if (r.warnings.includes("inconsistent_samples")) avisos.push("As amostras parecem de vozes diferentes. Se não foi você em todas, apague e grave de novo.");
+    const el = $("resultado");
+    el.className = `alert ${avisos.length ? "alert-warning" : "alert-success"} alert-soft flex-col items-start text-sm`;
+    el.innerHTML = `<span><b>${r.created ? "Voz cadastrada." : "Amostra acrescentada."}</b> Detectamos ${segundos(r.speech_seconds)} de fala nesta amostra; total ${segundos(r.total_speech_seconds)}. O áudio já foi apagado.</span>${avisos.map((a) => `<span>${esc(a)}</span>`).join("")}`;
+  }
+
+  // ---------------------------------------------------- everyone enrolled
+  async function carregarTodos() {
+    if (EMBED) return;
+    const el = $("todos");
+    try {
+      const { speakers } = await api("/speakers?limit=500");
+      el.innerHTML = speakers.length ? `<table class="table table-sm"><thead><tr><th>Nome</th><th>Identificador</th><th>Fala</th><th></th></tr></thead><tbody>${speakers.map((s) => {
+        const total = s.samples.reduce((t, a) => t + a.speech_seconds, 0);
+        return `<tr><td>${esc(s.name)}</td><td class="font-mono text-xs">${esc(s.external_id || "—")}</td>
+          <td>${segundos(total)} <span class="text-base-content/50">(${s.samples.length})</span>${total < MIN_TOTAL_S || s.stale ? ' <span class="badge badge-warning badge-soft badge-xs">incompleto</span>' : ""}</td>
+          <td class="text-right"><button type="button" class="btn btn-ghost btn-xs" data-abrir="${esc(s.external_id || "")}" data-nome="${esc(s.name)}">Abrir</button></td></tr>`;
+      }).join("")}</tbody></table>` : '<p class="text-base-content/60">Ninguém cadastrou a voz ainda.</p>';
+    } catch (err) { el.innerHTML = `<p class="text-warning">${esc(err.message)}</p>`; }
+  }
+  $("todos").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-abrir]"); if (!b) return;
+    $("ext").value = b.dataset.abrir; $("nome").value = b.dataset.nome;
+    carregarStatus(); scrollTo({ top: 0, behavior: "smooth" });
+  });
+  $("atualizar").addEventListener("click", carregarTodos);
+
+  if (!window.MediaRecorder) { $("gravar").disabled = true; toast("Este navegador não grava áudio: envie um arquivo.", "error"); }
+  carregarStatus();
+  carregarTodos();
+})();
+</script>
+</body>
+</html>
