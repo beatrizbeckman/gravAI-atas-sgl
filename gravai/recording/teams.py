@@ -126,7 +126,10 @@ def _wait_for_prejoin(page: Page, output_dir: str, debug: bool) -> Locator:
                 return input_box
 
             try:
-                page.get_by_role("button", name=_LAUNCH_BUTTON).first.click(timeout=500)
+                # The teams.live.com launcher renders the option as an <h3> inside a clickable card,
+                # with no button role, so fall back to the text itself.
+                launch = page.get_by_role("button", name=_LAUNCH_BUTTON).or_(page.get_by_text(_LAUNCH_BUTTON))
+                launch.first.click(timeout=500)
                 print("[teams] clicked 'continue on this browser'")
             except Exception:
                 pass
