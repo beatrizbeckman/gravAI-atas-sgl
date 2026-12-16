@@ -5,8 +5,23 @@ session_transcription.json.
 """
 
 import json
+import math
+import struct
+import wave
 
 from gravai.speakers.pipeline import SpeakerReport
+
+
+def write_wav(path, seconds: float, rate: int = 16_000, freq: float = 220.0):
+    """A mono 16-bit WAV with a tone (no numpy needed); returns its path as str."""
+    n = int(seconds * rate)
+    frames = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * freq * i / rate))) for i in range(n))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(frames)
+    return str(path)
 
 
 def seg(start, end, text):

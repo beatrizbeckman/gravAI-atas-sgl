@@ -1,5 +1,6 @@
 import json
 import os
+import wave
 
 import requests
 
@@ -74,10 +75,25 @@ def transcribe(
                 "beam_size": str(settings.WHISPER_BEAM_SIZE),
             },
             # Long meetings on CPU can take a while; fail instead of hanging forever.
-            timeout=3_600,
+            timeout=whisper_timeout(audio_file, settings.WHISPER_TIMEOUT_S, settings.WHISPER_TIMEOUT_FACTOR),
         )
     if response.status_code != 200:
         raise Exception(f"Error from whisper server: {response.status_code} {response.text}")
 
     # whisper.cpp usually returns the transcription under the "text" key when using verbose_json
     return response.json()
+
+
+def whisper_timeout(audio_file: str, floor_s: float, factor: float) -> float:
+    """
+    Seconds to wait for whisper: max(floor_s, audio duration x factor), so a 3 h
+    meeting on CPU is not cut off by a timeout sized for a 1 h one. The duration
+    comes from the WAV header (every audio sent here is a WAV); floor_s if it
+    cannot be read.
+    """
+    try:
+        with wave.open(audio_file, "rb") as w:
+            duration = w.getnframes() / float(w.getframerate())
+    except (OSError, EOFError, wave.Error, ZeroDivisionError):
+        return float(floor_s)
+    return max(float(floor_s), duration * factor)

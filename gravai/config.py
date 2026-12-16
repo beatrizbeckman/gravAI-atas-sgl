@@ -54,6 +54,18 @@ class Settings(BaseSettings):
         description="Beam search width; 5 makes fewer word mistakes than greedy decoding (1) and is slower on CPU",
         alias="WHISPER_BEAM_SIZE",
     )
+    WHISPER_TIMEOUT_S: int = Field(
+        3600,
+        ge=60,
+        description="Shortest time a whisper request may take before it is given up (the floor of the timeout)",
+        alias="WHISPER_TIMEOUT_S",
+    )
+    WHISPER_TIMEOUT_FACTOR: float = Field(
+        3.0,
+        gt=0,
+        description="Timeout of a whisper request = max(WHISPER_TIMEOUT_S, audio duration x this); long meetings on CPU",
+        alias="WHISPER_TIMEOUT_FACTOR",
+    )
     TRACK_PAD_BEFORE_S: float = Field(
         0.7,
         ge=0,
@@ -198,4 +210,16 @@ class Settings(BaseSettings):
         None,
         description="SQLite file for the minutes jobs; default is <SAVE_DIR>/minutes_jobs.sqlite3",
         alias="JOBS_DB_PATH",
+    )
+    RECORDING_RETENTION_DAYS: int = Field(
+        30,
+        ge=1,
+        description="Days the meeting audio is kept after its minutes are done; then only the transcription stays",
+        alias="RECORDING_RETENTION_DAYS",
+    )
+    RECORDING_RETENTION_FAILED_DAYS: int = Field(
+        30,
+        ge=1,
+        description="Days the audio of a failed job is kept after its last update (for a retry)",
+        alias="RECORDING_RETENTION_FAILED_DAYS",
     )

@@ -152,6 +152,22 @@ class JobStore:
             row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", [job_id]).fetchone()
         return _from_row(row) if row else None
 
+    def finished_before(self, kinds: tuple[str, ...], done_before: str, failed_before: str) -> list[Job]:
+        """
+        Jobs of these kinds done before done_before (finished_at) or failed and
+        untouched since failed_before (updated_at). Timestamps as utcnow() writes
+        them, which sort as text.
+        """
+        marks = ", ".join("?" for _ in kinds)
+        query = (
+            f"SELECT * FROM jobs WHERE kind IN ({marks}) AND ("
+            "(status = 'done' AND finished_at < ?) OR (status = 'failed' AND updated_at < ?)"
+            ") ORDER BY created_at, rowid"
+        )
+        with self._lock:
+            rows = self._conn.execute(query, [*kinds, done_before, failed_before]).fetchall()
+        return [_from_row(r) for r in rows]
+
     def list(self, limit: int = 20, status: str | None = None, project_id: str | None = None) -> list[Job]:
         """Most recent first, optionally only one status and/or one project."""
         filters = {"status": status, "project_id": project_id}

@@ -189,6 +189,9 @@ All variables are documented in [.env.example](.env.example). The main ones:
 | `MAX_CONCURRENT_RECORDINGS` | Simultaneous recordings (about 0.5 GB of RAM each) |
 | `LEAVE_WHEN_ALONE_SECONDS`, `LOBBY_TIMEOUT_SECONDS`, `MAX_RECORDING_SECONDS` | When the bot gives up or leaves the meeting |
 | `TIMEZONE` | Time zone for the date and time written in the minutes (the container runs in UTC) |
+| `WHISPER_TIMEOUT_S`, `WHISPER_TIMEOUT_FACTOR` | Whisper waits max(floor, audio duration × factor) |
+| `RECORDING_RETENTION_DAYS`, `RECORDING_RETENTION_FAILED_DAYS` | Days before the audio of a recorded or uploaded meeting is deleted (the minutes stay) |
+| `SPEAKERS_THRESHOLD`, `SPEAKERS_MARGIN`, `SPEAKERS_ENCRYPTION_KEY` | Speaker identification: similarity needed for a name, and the key of the stored voices |
 
 To generate a key: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
@@ -206,6 +209,7 @@ All routes require `X-API-Key` when `API_KEY` is set. Full schemas are at `/docs
 | `POST /minutes/from-transcript` | Creates a job from a ready transcript |
 | `POST /minutes/from-recording` | Creates a job from an already transcribed recording |
 | `POST /minutes/record-and-generate` | Sends the bot to the meeting, records and generates the minutes |
+| `POST /minutes/from-audio` | Uploads a meeting audio (multipart: `file` + `request` JSON); voices identified by enrollment |
 | `GET /minutes/jobs` | Lists jobs (filters `project_id` and `status`) |
 | `GET /minutes/jobs/{id}` | Status and stage of a job |
 | `POST /minutes/jobs/{id}/stop` | Makes the bot leave and moves on to the minutes |
@@ -213,6 +217,11 @@ All routes require `X-API-Key` when `API_KEY` is set. Full schemas are at `/docs
 | `PUT /minutes/jobs/{id}/participants` | Replaces the participant list until minutes generation starts |
 | `GET /minutes/jobs/{id}/result` | Minutes as JSON, token usage and cost |
 | `GET /minutes/jobs/{id}/download` | Minutes as `.docx` (or PDF with `?format=pdf`) |
+| `POST /speakers` | Enrolls a person's voice (multipart: `file`, `name`, `external_id`, `consent=true`, `consent_version`) |
+| `POST /speakers/{id}/samples` | Adds another voice sample (at most 3; `replace=true` starts over) |
+| `GET /speakers`, `GET /speakers/{id}` | Enrolled people (filter `external_id`), without the voice vectors |
+| `DELETE /speakers/{id}` | Deletes the person and every voice vector (consent withdrawn) |
+| `DELETE /speakers/{id}/samples/{sample_id}` | Deletes one voice sample |
 | `GET/PUT/DELETE /minutes/settings/llm` | LLM chosen on screen (requires `X-Admin-Key`) |
 | `POST /minutes/settings/llm/test` | Tries an LLM choice with one tiny request, without saving it (requires `X-Admin-Key`) |
 | `GET /minutes/settings/llm/models` | Model catalog of a provider, to pick the model from a list (requires `X-Admin-Key`) |
@@ -226,6 +235,10 @@ curl -X POST http://localhost:8000/minutes/from-transcript \
 curl http://localhost:8000/minutes/jobs/<id>                 # repeat until "status": "done"
 curl -OJ http://localhost:8000/minutes/jobs/<id>/download    # downloads the .docx
 ```
+
+Participants may be plain names or objects `{"name", "institution", "external_id", "account"}`: `external_id` links the person to an enrolled voice and `account` is the Teams account they speak from. `speaker_mode` (`auto`, `teams`, `voice`, `hybrid`) says how the speakers are told apart; `auto` decides from the accounts (a shared account turns on voice identification). The audio of a recorded or uploaded meeting is deleted after `RECORDING_RETENTION_DAYS`; retrying such a job then answers `409 recording_expired`.
+
+Errors of `/speakers` come as `{"detail": {"code", "message"}}`, with codes such as `consent_required`, `speaker_not_found`, `too_many_samples`, `invalid_audio`, `sample_too_short`, `sample_too_long`, `file_too_large`, `speaker_store_unconfigured` and `speaker_models_unavailable`.
 
 With a `callback_url` when creating the job, the API sends a `POST` to that address when the job finishes, so the client does not need to keep polling.
 

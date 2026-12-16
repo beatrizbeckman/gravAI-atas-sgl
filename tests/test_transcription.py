@@ -1,6 +1,7 @@
 import requests
 
-from gravai.transcription.base import transcribe
+from gravai.transcription.base import transcribe, whisper_timeout
+from tests.recordings import write_wav
 
 
 class Answer:
@@ -50,3 +51,12 @@ def test_the_meeting_language_overrides_the_default(tmp_path, monkeypatch):
     transcribe(str(wav), "whisper", 8080, "en")
 
     assert sent["language"] == "en"
+
+
+def test_the_whisper_timeout_grows_with_the_audio(tmp_path):
+    long_audio = write_wav(tmp_path / "long.wav", 10, rate=8000)
+    assert whisper_timeout(long_audio, floor_s=5, factor=3) == 30.0  # 10 s of audio x 3
+    assert whisper_timeout(long_audio, floor_s=60, factor=3) == 60.0  # never below the floor
+    broken = tmp_path / "broken.wav"
+    broken.write_bytes(b"not a wav")
+    assert whisper_timeout(str(broken), floor_s=60, factor=3) == 60.0

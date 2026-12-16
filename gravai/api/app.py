@@ -6,6 +6,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from gravai.api.demo import router as demo_router
 from gravai.api.minutes import router as minutes_router
 from gravai.api.security import require_api_key
+from gravai.api.speakers import router as speakers_router
 from gravai.config import Settings
 from gravai.jobs.runtime import JobsRuntime
 from gravai.recording import pipeline
@@ -24,11 +25,14 @@ async def lifespan(app: FastAPI):
     app.state.jobs.start()
     yield
     app.state.jobs.stop()
+    if store := getattr(app.state, "speaker_store", None):
+        store.close()
     stop_ws_audio_server()
 
 
 app = FastAPI(description="record_bot", lifespan=lifespan)
 app.include_router(minutes_router)
+app.include_router(speakers_router)
 app.include_router(demo_router)
 
 # Endpoints are plain `def` (not `async def`): FastAPI runs them in a worker thread,

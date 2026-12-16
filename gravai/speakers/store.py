@@ -215,8 +215,7 @@ class SpeakerStore:
     ) -> SampleInfo:
         if kind not in KINDS:
             raise ValueError(f"unknown sample kind '{kind}'")
-        if not self._key and not self.allow_plaintext:
-            raise SpeakerStoreUnconfigured("set SPEAKERS_ENCRYPTION_KEY before storing voice samples")
+        self.check_writable()
         model = model or self.model
         vector = normalize(embedding)
         if not vector:
@@ -242,6 +241,11 @@ class SpeakerStore:
             self._log("add_sample", speaker_id, row["external_id"], {"sample_id": sample_id, "kind": kind})
             self._conn.commit()
         return SampleInfo(id=sample_id, kind=kind, speech_seconds=float(speech_seconds), model=model, created_at=now)
+
+    def check_writable(self) -> None:
+        """SpeakerStoreUnconfigured when samples cannot be stored: no key (and plaintext not allowed)."""
+        if not self._key and not self.allow_plaintext:
+            raise SpeakerStoreUnconfigured("set SPEAKERS_ENCRYPTION_KEY before storing voice samples")
 
     def reencrypt_plaintext(self) -> int:
         """Migration: rewrites every v0 (clear) vector as v1 with the store's key. Returns how many changed."""
@@ -335,6 +339,16 @@ class SpeakerStore:
         with self._lock:
             row = self._row_by_external_id(external_id)
             return self._speaker(row) if row else None
+
+    def mean_vector(self, speaker_id: str) -> list[float] | None:
+        """Mean of the person's samples of the current model (what the identification compares with), or None."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT embedding FROM speaker_samples WHERE speaker_id = ? AND model = ?", [speaker_id, self.model]
+            ).fetchall()
+        if not rows:
+            return None
+        return mean_embedding([decode_vector(r["embedding"], self._key) for r in rows])
 
     def candidates(self, external_ids: list[str], names: list[str]) -> list[Candidate]:
         """

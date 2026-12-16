@@ -5,14 +5,18 @@ work itself happens in the jobs worker (jobs/).
 """
 
 import os
+import shutil
+import uuid
 from typing import Any, Literal
 
 import requests
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
-from pydantic import AnyHttpUrl, BaseModel, Field, model_validator
+from pydantic import AnyHttpUrl, BaseModel, Field, ValidationError, model_validator
 
 from gravai.api.security import require_admin_key, require_api_key
+from gravai.config import Settings
+from gravai.jobs.retention import recording_expired
 from gravai.jobs.runtime import JobsRuntime
 from gravai.minutes import docx_base, llm, llm_settings, pdf
 from gravai.minutes.custom_template import CustomSpec
@@ -23,6 +27,8 @@ from gravai.minutes.templates import available_templates, load_template
 from gravai.minutes.transcript_normalizer import SESSION_TRANSCRIPTION_FILE
 from gravai.recording import pipeline as recording_pipeline
 from gravai.recording.utils import is_teams_meeting_url
+from gravai.speakers import audio, routing, vad
+from gravai.speakers.config import SpeakerSettings
 
 router = APIRouter(prefix="/minutes", tags=["minutes"], dependencies=[Depends(require_api_key)])
 
@@ -40,23 +46,37 @@ class UtteranceIn(BaseModel):
     text: str
 
 
+SpeakerMode = Literal["auto", "teams", "voice", "hybrid"]
+
+
 class Participant(BaseModel):
-    """A participant with the institution shown next to the name in the minutes ("Ana Lima (UFCG)")."""
+    """
+    A participant: the name in the minutes, the institution shown next to it ("Ana Lima (UFCG)"),
+    and, for the speaker identification (PARTE 2), the link to their voice enrollment (external_id,
+    the user id in the SGL) and the Teams account they speak from (account; two or more people
+    with the same account share it, e.g. a meeting room).
+    """
 
     name: str = Field(min_length=1, max_length=200)
     institution: str | None = Field(default=None, max_length=120)
+    external_id: str | None = Field(default=None, min_length=1, max_length=100)
+    account: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 def participant_params(participants: list[str | Participant] | None) -> dict:
     """
-    The job params for a participant list: `participants` (names) and `institutions`
-    (name -> institution, only who has one). Empty dict for no participants, so the
+    The job params for a participant list: `participants` (names), `institutions`
+    (name -> institution, only who has one) and `people` ({name, external_id, account},
+    what the speaker identification reads). Empty dict for no participants, so the
     minutes fall back to the speakers of the transcript.
     """
     if not participants:
         return {}
     people = [p if isinstance(p, Participant) else Participant(name=p) for p in participants]
-    params: dict = {"participants": [p.name for p in people]}
+    params: dict = {
+        "participants": [p.name for p in people],
+        "people": [{"name": p.name, "external_id": p.external_id, "account": p.account} for p in people],
+    }
     institutions = {p.name: p.institution.strip() for p in people if p.institution and p.institution.strip()}
     if institutions:
         params["institutions"] = institutions
@@ -74,6 +94,9 @@ class MinutesRequest(BaseModel):
     custom: CustomSpec | None = None
     # Webhook: where to POST the job when it finishes (done or failed). See jobs/callback.py.
     callback_url: AnyHttpUrl | None = None
+    # How the speakers are told apart (PARTE 2): "auto" decides from participants[].account;
+    # teams = one speaker per Teams account; voice = by the enrolled voices; hybrid = both.
+    speaker_mode: SpeakerMode = "auto"
 
     @model_validator(mode="after")
     def check_template_and_header(self):
@@ -98,6 +121,8 @@ class MinutesRequest(BaseModel):
             params["custom"] = self.custom.model_dump(exclude_none=True)
         if self.callback_url is not None:
             params["callback_url"] = str(self.callback_url)
+        if self.speaker_mode != "auto":
+            params["speaker_mode"] = self.speaker_mode
         return params
 
 
@@ -110,6 +135,8 @@ class TemplateDraftRequest(BaseModel):
 
 
 class FromTranscriptRequest(MinutesRequest):
+    """speaker_mode is accepted and ignored: the speakers come in the utterances."""
+
     utterances: list[UtteranceIn] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -133,6 +160,18 @@ class RecordAndGenerateRequest(MinutesRequest):
     def filled_by_server(self, template) -> set[str]:
         # Date and time come from the recording (minutes/meeting_time.py) when not sent.
         return fillable_fields(template)
+
+
+class FromAudioRequest(MinutesRequest):
+    """The JSON part of POST /minutes/from-audio. An uploaded audio has no Teams tracks: voice mode only."""
+
+    language: Literal["pt", "en"] | None = None
+
+    @model_validator(mode="after")
+    def check_speaker_mode(self):
+        if self.speaker_mode not in ("auto", "voice"):
+            raise ValueError("an uploaded audio has no Teams tracks: speaker_mode must be 'auto' or 'voice'")
+        return self
 
 
 # -------------------------------------------------------------- helpers
@@ -271,14 +310,68 @@ def from_recording(body: FromRecordingRequest, request: Request) -> dict:
     tracks_dir = os.path.abspath(body.tracks_dir)
     if not os.path.isdir(tracks_dir):
         raise HTTPException(status_code=404, detail=f"recording folder not found: {body.tracks_dir}")
-    if not _has_transcription(tracks_dir):
+    params = {**body.job_params(), "tracks_dir": tracks_dir}
+    if routing.identifies_voices(params.get("speaker_mode"), params.get("people") or []):
+        # The voices are told apart on the main track; the per-track transcription is made if missing.
+        if vad.main_track_path(tracks_dir) is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"speaker identification needs the main track (track_mainAudio*.wav) in {body.tracks_dir}",
+            )
+    elif not _has_transcription(tracks_dir):
         raise HTTPException(
             status_code=422,
             detail=f"no transcription in {body.tracks_dir}: expected {SESSION_TRANSCRIPTION_FILE} or track_*_transcription_segments.json + vad_timeline.json",
         )
-    params = {**body.job_params(), "tracks_dir": tracks_dir}
     job = _jobs(request).enqueue("from_recording", body.template, body.header, params, body.project_id)
     return job.public()
+
+
+@router.post("/from-audio", status_code=202)
+def from_audio(request: Request, file: UploadFile = File(...), body: str = Form(..., alias="request")) -> dict:
+    """
+    Minutes of a meeting recorded outside the bot: one audio file (wav, mp3, m4a, ogg, webm),
+    with the speakers told apart by their enrolled voices. `request` is the JSON of the other
+    POST bodies (template, header, participants...). The audio is kept like the bot's
+    recordings (RECORDING_RETENTION_DAYS), as a 16 kHz WAV.
+    """
+    try:
+        payload = FromAudioRequest.model_validate_json(body)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors(include_url=False, include_context=False)) from exc
+    limit_mb = SpeakerSettings().SPEAKERS_MAX_UPLOAD_MB
+    folder = os.path.join(Settings().SAVE_DIR, "uploads", uuid.uuid4().hex)
+    os.makedirs(folder)
+    upload = os.path.join(folder, "upload" + os.path.splitext(file.filename or "")[1].lower()[:10])
+    try:
+        if not _save_upload(file, upload, limit_mb * 1024 * 1024):
+            raise HTTPException(status_code=413, detail=f"the audio is larger than {limit_mb} MB")
+        try:
+            audio.to_wav16k_mono(upload, os.path.join(folder, f"{vad.MAIN_TRACK_PREFIX}.wav"))
+        except audio.InvalidAudio as exc:
+            raise HTTPException(status_code=400, detail=f"invalid_audio: {exc}") from exc
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    finally:
+        audio.remove_file(upload)
+    params = {**payload.job_params(), "tracks_dir": folder}
+    if payload.language:
+        params["language"] = payload.language
+    job = _jobs(request).enqueue("from_audio", payload.template, payload.header, params, payload.project_id)
+    return job.public()
+
+
+def _save_upload(file: UploadFile, path: str, max_bytes: int) -> bool:
+    """Copies the upload to path in chunks; False (and nothing kept) when it passes max_bytes."""
+    written = 0
+    with open(path, "wb") as out:
+        while chunk := file.file.read(1024 * 1024):
+            written += len(chunk)
+            if written > max_bytes:
+                return False
+            out.write(chunk)
+    return True
 
 
 @router.post("/record-and-generate", status_code=202)
@@ -343,9 +436,13 @@ def stop_recording(job_id: str, request: Request) -> dict:
 
 
 class ParticipantsRequest(BaseModel):
-    """Who is in the meeting, as in the POST bodies. An empty list = the speakers of the transcript."""
+    """
+    Who is in the meeting, as in the POST bodies. An empty list = the speakers of the transcript.
+    speaker_mode, when sent, replaces the job's; left out, the job keeps its own.
+    """
 
     participants: list[str | Participant] = Field(max_length=100)
+    speaker_mode: SpeakerMode | None = None
 
 
 def _participants_editable(job) -> bool:
@@ -381,7 +478,11 @@ def update_participants(job_id: str, body: ParticipantsRequest, request: Request
                 detail=f"the minutes are already being generated (status {job.status}, stage {job.stage}); "
                 "the participants can no longer change",
             )
-        kept = {k: v for k, v in job.params.items() if k not in ("participants", "institutions")}
+        replaced = ("participants", "institutions", "people") + (("speaker_mode",) if body.speaker_mode else ())
+        kept = {k: v for k, v in job.params.items() if k not in replaced}
+        if body.speaker_mode and body.speaker_mode != "auto":
+            kept["speaker_mode"] = body.speaker_mode
+        # New people or mode change the fingerprint of the speaker identification: it is redone on the next run.
         return {"params": {**kept, **participant_params(body.participants)}}
 
     job = store.update_with(job_id, replace)
@@ -390,7 +491,16 @@ def update_participants(job_id: str, body: ParticipantsRequest, request: Request
 
 def _participants_of(job) -> list[dict]:
     institutions = job.params.get("institutions") or {}
-    return [{"name": n, "institution": institutions.get(n)} for n in job.params.get("participants") or []]
+    people = {p["name"]: p for p in job.params.get("people") or []}
+    return [
+        {
+            "name": n,
+            "institution": institutions.get(n),
+            "external_id": people.get(n, {}).get("external_id"),
+            "account": people.get(n, {}).get("account"),
+        }
+        for n in job.params.get("participants") or []
+    ]
 
 
 # Failures where running the job again cannot help: nothing was recorded to process.
@@ -407,7 +517,12 @@ def retry_job(job_id: str, request: Request) -> dict:
     - record_and_generate with a recording on disk (transcription_failed, empty_transcript,
       llm_*, internal): transcribes again, or reuses the transcription when whisper had
       finished, and generates the minutes again. The meeting is not recorded again.
+    - from_audio: the speakers and the minutes again from the uploaded audio (whisper and the
+      diarization are reused when they had finished).
     - from_transcript and from_recording: generated again from the same input.
+
+    Once the audio is past its retention (RECORDING_RETENTION_DAYS) a job that needs it answers
+    409 recording_expired.
     """
     runtime = _jobs(request)
     job = _get_job(request, job_id)
@@ -424,12 +539,18 @@ def retry_job(job_id: str, request: Request) -> dict:
                 detail=f"All {recording_pipeline.max_recordings()} recorders are busy. Try again in a while.",
             )
         runtime.store.update(job.id, status="queued", **reset)
-    elif job.kind == "record_and_generate":
+    elif job.kind in ("record_and_generate", "from_audio"):
         if not os.path.isdir(job.params["tracks_dir"]):
             raise HTTPException(status_code=409, detail="the recording of this meeting is no longer on the server")
-        runtime.store.update(
-            job.id, status="running", **{**reset, "stage": "waiting"}, params={**job.params, "retry": True}
+        if recording_expired(job):
+            raise HTTPException(
+                status_code=409,
+                detail="recording_expired: the audio of this meeting was deleted after the retention period",
+            )
+        status = (
+            {"status": "running", "stage": "waiting"} if job.kind == "record_and_generate" else {"status": "queued"}
         )
+        runtime.store.update(job.id, **{**reset, **status}, params={**job.params, "retry": True})
     else:
         runtime.store.update(job.id, status="queued", **reset)
     runtime.worker.submit(job.id)

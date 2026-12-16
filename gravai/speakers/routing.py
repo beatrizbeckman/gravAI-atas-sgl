@@ -51,6 +51,17 @@ def shared_accounts(people: list[dict]) -> dict[str, list[dict]]:
     return {account: members for account, members in groups.items() if len(members) >= 2}
 
 
+def identifies_voices(requested: str | None, people: list[dict]) -> bool:
+    """
+    Whether an already transcribed recording needs the voices told apart:
+    voice or hybrid asked, or (auto) someone declared a shared account.
+    """
+    requested = requested or "auto"
+    if requested in ("voice", "hybrid"):
+        return True
+    return requested == "auto" and bool(shared_accounts(people))
+
+
 def resolve_mode(
     requested: SpeakerMode, kind: str, people: list[dict], track_names: list[str]
 ) -> tuple[str, list[str]]:

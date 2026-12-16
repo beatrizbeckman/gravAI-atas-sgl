@@ -498,3 +498,77 @@ def test_generate_again_reuses_the_transcription(store, worker, recorded):
     assert again.status == "done", again.error
     assert calls == {"slice": 1, "whisper": 1}  # again: the tracks come from the transcription on disk
     assert again.result.speaker_mode == "teams"
+
+
+def _spy_participants(monkeypatch) -> dict:
+    """Records the participants generate_minutes receives, then lets it run."""
+    seen = {}
+    real = executors.generate_minutes
+
+    def generate_minutes(*args, participants=None, **kwargs):
+        seen["participants"] = participants
+        return real(*args, participants=participants, **kwargs)
+
+    monkeypatch.setattr(executors, "generate_minutes", generate_minutes)
+    return seen
+
+
+def test_from_audio_runs_the_voice_mode_on_the_upload(env, store, worker, monkeypatch):
+    folder = env / "uploads" / "abc"
+    folder.mkdir(parents=True)
+    (folder / "track_mainAudio.wav").write_bytes(b"")
+    seen = {}
+
+    def run_voice(tracks_dir, wav_path, people, language, *, warnings=None):
+        seen.update(wav=os.path.basename(wav_path), language=language)
+        return _voice_report("voice", folder, ["Bruno Sá", "Não identificado 1"])
+
+    monkeypatch.setattr(executors.speakers, "run_voice", run_voice)
+    spy = _spy_participants(monkeypatch)
+    params = {"tracks_dir": str(folder), "language": "pt", "people": [BRUNO], "speaker_mode": "hybrid"}
+    job = store.create("from_audio", "dell", {"projeto": "X", "data": "01/10/2026"}, params)
+
+    done = worker.run(job.id)
+
+    assert done.status == "done", done.error
+    assert seen == {"wav": "track_mainAudio.wav", "language": "pt"}  # always voice: an upload has no tracks
+    assert done.result.speaker_mode == "voice"
+    # No participants sent: the identified speakers, without the "Não identificado".
+    assert spy["participants"] == ["Bruno Sá"]
+
+
+def test_participants_sent_by_the_client_are_kept(env, store, worker, recorded, monkeypatch):
+    folder, _ = recorded
+    monkeypatch.setattr(
+        executors.speakers,
+        "run_voice",
+        lambda tracks_dir, wav_path, people, language, *, warnings=None: _voice_report(
+            "voice", folder, ["Não identificado 1"]
+        ),
+    )
+    spy = _spy_participants(monkeypatch)
+    job = _recording_job(store, folder, participants=["Bruno Sá", "Carla Dias"], speaker_mode="voice")
+    assert worker.run(job.id).status == "done"
+    assert spy["participants"] == ["Bruno Sá", "Carla Dias"]
+
+    # Nobody identified and no list: generate_minutes decides (every speaker).
+    job = _recording_job(store, folder, speaker_mode="voice")
+    assert worker.run(job.id).status == "done"
+    assert spy["participants"] is None
+
+
+def test_from_recording_identifies_voices_reusing_the_transcription(env, store, worker, recorded, monkeypatch):
+    folder, calls = recorded
+    monkeypatch.setattr(
+        executors.speakers,
+        "run_hybrid",
+        lambda tracks_dir, session, people, language: _voice_report("hybrid", folder, ["Ana Lima", "Bruno Sá"]),
+    )
+    params = {"tracks_dir": str(folder), "people": [ANA, BRUNO, CARLA]}  # "Sala" is shared: hybrid
+    job = store.create("from_recording", "dell", {"projeto": "X", "data": "01/10/2026"}, params)
+
+    done = worker.run(job.id)
+
+    assert done.status == "done", done.error
+    assert calls == {"slice": 0, "whisper": 0}  # the tracks and their transcription on disk are reused
+    assert done.result.speaker_mode == "hybrid"

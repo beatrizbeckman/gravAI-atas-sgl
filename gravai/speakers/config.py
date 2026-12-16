@@ -56,6 +56,25 @@ class SpeakerSettings(BaseSettings):
         alias="SPEAKERS_MIN_TOTAL_S",
     )
     SPEAKERS_MAX_SAMPLES: int = Field(3, ge=1, alias="SPEAKERS_MAX_SAMPLES")
+    SPEAKERS_MAX_SAMPLE_S: float = Field(
+        120.0, gt=0, description="Longest enrollment sample, in seconds of audio", alias="SPEAKERS_MAX_SAMPLE_S"
+    )
+    SPEAKERS_MAX_SAMPLE_MB: int = Field(
+        20, ge=1, description="Largest enrollment upload (all its files together)", alias="SPEAKERS_MAX_SAMPLE_MB"
+    )
+    SPEAKERS_INCONSISTENT_BELOW: float = Field(
+        0.5,
+        ge=-1,
+        le=1,
+        description="A new sample this far from the person's other samples (cosine) gets the inconsistent_samples warning",
+        alias="SPEAKERS_INCONSISTENT_BELOW",
+    )
+    SPEAKERS_MAX_UPLOAD_MB: int = Field(
+        500,
+        ge=1,
+        description="Largest meeting audio accepted by POST /minutes/from-audio",
+        alias="SPEAKERS_MAX_UPLOAD_MB",
+    )
     SPEAKERS_THREADS: int = Field(
         4, ge=1, description="torch threads; leaves CPU for the recordings", alias="SPEAKERS_THREADS"
     )

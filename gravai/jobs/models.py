@@ -8,7 +8,7 @@ from typing import ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
-JobKind = Literal["from_transcript", "from_recording", "record_and_generate"]
+JobKind = Literal["from_transcript", "from_recording", "record_and_generate", "from_audio"]
 JobStatus = Literal["queued", "running", "done", "failed"]
 # "joining": the bot is opening the meeting or waiting in the lobby to be let in.
 # "waiting": recorded, waiting for its turn to be transcribed (transcription and generation run one job at a time).

@@ -1,16 +1,17 @@
 """
-The three job kinds of the contract, as executors for JobWorker.
+The job kinds of the contract, as executors for JobWorker.
 
     from_transcript      params: utterances, participants?, custom?
-    from_recording       params: tracks_dir, participants?, custom?
+    from_recording       params: tracks_dir, participants?, people?, speaker_mode?, custom?
     record_and_generate  params: meeting_url, max_recording_seconds?, participants?, people?,
                                  speaker_mode?, custom?
+    from_audio           params: tracks_dir (the uploaded audio), participants?, people?, custom?
 
-All of them end in generate_minutes(); the first two differ only in where the
-utterances come from, the third also records and transcribes first. Its
-transcription labels the speakers in one of three modes (PARTE2.md, 3.5):
-teams (one speaker per Teams account), voice (diarization + enrolled voices on
-the mixed audio) or hybrid (both, for a shared account among individual ones).
+All of them end in generate_minutes(); they differ in where the utterances come
+from. The ones with audio label the speakers in one of three modes (PARTE2.md,
+3.5): teams (one speaker per Teams account), voice (diarization + enrolled
+voices on the mixed audio) or hybrid (both, for a shared account among
+individual ones). An uploaded audio is always voice.
 
 record_and_generate has a preparer too (PREPARERS): the recording itself, which the
 worker runs in its own thread so several meetings can be recorded at once, while
@@ -62,9 +63,30 @@ def run_from_transcript(job: Job, progress: Progress) -> ExecutionOutcome:
 
 
 def run_from_recording(job: Job, progress: Progress) -> ExecutionOutcome:
+    """
+    A folder transcribed already. As before Part 2, its per-track transcription
+    goes straight to the minutes, unless the client asks for the voices to be
+    told apart (speaker_mode voice/hybrid, or a shared account in people): then
+    the speakers are identified first, reusing the transcription on disk.
+    """
+    tracks_dir = job.params["tracks_dir"]
+    report = None
+    if routing.identifies_voices(job.params.get("speaker_mode"), _people(job.params)):
+        progress("transcribing")
+        report = _transcribe(tracks_dir, job, reuse=True)
     progress("normalizing")
-    utterances = _normalize(job.params["tracks_dir"])
-    return _generate(job, utterances, progress)
+    utterances = _normalize(tracks_dir, report.mode if report else None)
+    return _generate(job, utterances, progress, speaker_report=report)
+
+
+def run_from_audio(job: Job, progress: Progress) -> ExecutionOutcome:
+    """An uploaded meeting audio (POST /minutes/from-audio): voice mode on it, then the minutes."""
+    tracks_dir = job.params["tracks_dir"]
+    progress("transcribing")
+    report = _transcribe(tracks_dir, job)
+    progress("normalizing")
+    utterances = _normalize(tracks_dir, report.mode)
+    return _generate(job, utterances, progress, speaker_report=report)
 
 
 def record_meeting_step(job: Job, progress: Progress) -> Prepared:
@@ -95,6 +117,7 @@ EXECUTORS = {
     "from_transcript": run_from_transcript,
     "from_recording": run_from_recording,
     "record_and_generate": run_record_and_generate,
+    "from_audio": run_from_audio,
 }
 
 PREPARERS = {
@@ -120,7 +143,7 @@ def _generate(
         header,
         utterances,
         output_path,
-        participants=job.params.get("participants"),
+        participants=job.params.get("participants") or _identified_speakers(utterances, speaker_report),
         institutions=job.params.get("institutions"),
         custom=job.params.get("custom"),
         max_chars=Settings().LLM_MAX_CHARS,
@@ -204,7 +227,21 @@ def _people(params: dict) -> list[dict]:
     return [{"name": name, "external_id": None, "account": None} for name in params.get("participants") or []]
 
 
-def _transcribe(tracks_dir: str, job: Job) -> speakers.SpeakerReport:
+def _identified_speakers(utterances: list, report: speakers.SpeakerReport | None) -> list[str] | None:
+    """
+    Participants of the minutes when the client sent none: the speakers of the
+    transcript, except the "Não identificado N" of the speaker identification
+    (someone spoke, but nobody knows who). None leaves the choice to
+    generate_minutes (every speaker), also when no one was identified at all.
+    """
+    if report is None:
+        return None
+    unknown = {m.name for m in report.speakers if not m.identified}
+    names = sorted({u["speaker"] for u in utterances} - unknown)
+    return names or None
+
+
+def _transcribe(tracks_dir: str, job: Job, reuse: bool | None = None) -> speakers.SpeakerReport:
     """
     Transcribes the recording and labels who spoke, in the speaker mode of the
     job (params.speaker_mode, default "auto": decided from people[].account).
@@ -213,9 +250,11 @@ def _transcribe(tracks_dir: str, job: Job) -> speakers.SpeakerReport:
       voice  : whisper once on the main track, diarization and enrolled voices;
       hybrid : teams for the individual accounts, voice for the shared one.
 
-    "Generate again" (params.retry) reuses what is already on disk: the
-    per-track transcription, and the speaker identification keeps its own cache
-    (it redoes the diarization only when people, mode, tau or models changed).
+    An uploaded audio (from_audio) is always voice: it has no Teams tracks.
+
+    reuse (default: params.retry, "generate again") keeps what is already on
+    disk: the per-track transcription; the speaker identification keeps its own
+    cache (it redoes the diarization only when people, mode, tau or models changed).
 
     Errors: no_audio (nothing captured, or nobody spoke in teams/hybrid),
     transcription_failed (slicing or whisper), speaker_models_unavailable (the
@@ -228,8 +267,8 @@ def _transcribe(tracks_dir: str, job: Job) -> speakers.SpeakerReport:
     params = job.params
     people = _people(params)
     language = params.get("language")
-    reuse = bool(params.get("retry"))
-    requested = params.get("speaker_mode") or "auto"
+    reuse = bool(params.get("retry")) if reuse is None else reuse
+    requested = "voice" if job.kind == "from_audio" else params.get("speaker_mode") or "auto"
 
     # voice needs only the main track; the other modes need the tracks, and "auto" needs their names to decide.
     session, slicing_error = None, None

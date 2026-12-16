@@ -1,5 +1,9 @@
 import io
+import json
+import os
+import shutil
 import time
+import wave
 
 import pytest
 from fastapi import FastAPI
@@ -10,7 +14,7 @@ from gravai.jobs.runtime import JobsRuntime
 from gravai.jobs.store import JobStore
 from gravai.minutes import llm
 from gravai.speakers.identification import Match
-from tests.recordings import seg, teams_report, write_recording
+from tests.recordings import seg, teams_report, write_recording, write_wav
 
 
 @pytest.fixture
@@ -657,8 +661,8 @@ def test_participants_change_while_the_meeting_is_recorded(client, runtime):
     body = response.json()
     assert (body["id"], body["status"], body["stage"]) == (job.id, "running", "recording")
     assert body["participants"] == [
-        {"name": "Maxwell Guimarães", "institution": "UFCG"},
-        {"name": "Ariel", "institution": None},
+        {"name": "Maxwell Guimarães", "institution": "UFCG", "external_id": None, "account": None},
+        {"name": "Ariel", "institution": None, "external_id": None, "account": None},
     ]
     params = runtime.store.get(job.id).params
     assert params["meeting_url"] == "https://teams.live.com/meet/1"  # the rest of the params is kept
@@ -759,3 +763,128 @@ def test_participants_edited_during_the_recording_reach_the_minutes(client, runt
     assert done.status == "done", done.error
     assert done.params["tracks_dir"] == str(folder)
     assert done.result.participants == ["Ana Lima", "Bia", "Carla"]
+
+
+# ------------------------------------------------------- speakers (PARTE 2)
+
+ROOM = {"name": "Bruno Sá", "external_id": "u-bruno", "account": "Sala LaCInA"}
+
+
+def test_participants_carry_the_voice_enrollment_and_the_account(client, runtime):
+    body = {
+        "template": "daily",
+        "header": {"projeto": "X"},
+        "meeting_url": "https://teams.live.com/meet/1",
+        "participants": [{"name": "Ana Lima", "institution": "UFCG", "external_id": "u-ana"}, ROOM, "Carla"],
+        "speaker_mode": "hybrid",
+    }
+    job = client.post("/minutes/record-and-generate", json=body)
+    assert job.status_code == 202, job.text
+
+    params = runtime.store.get(job.json()["id"]).params
+    assert params["participants"] == ["Ana Lima", "Bruno Sá", "Carla"]  # the names, as before
+    assert params["institutions"] == {"Ana Lima": "UFCG"}
+    assert params["people"] == [
+        {"name": "Ana Lima", "external_id": "u-ana", "account": None},
+        ROOM,
+        {"name": "Carla", "external_id": None, "account": None},
+    ]
+    assert params["speaker_mode"] == "hybrid"
+
+    wrong = client.post("/minutes/record-and-generate", json={**body, "speaker_mode": "magic"})
+    assert wrong.status_code == 422
+
+
+def test_speaker_mode_auto_is_not_stored(client, runtime):
+    body = {"template": "daily", "header": {"projeto": "X"}, "meeting_url": "https://teams.live.com/meet/1"}
+    job = client.post("/minutes/record-and-generate", json=body).json()
+    assert "speaker_mode" not in runtime.store.get(job["id"]).params
+
+
+def test_participants_edit_can_change_the_speaker_mode(client, runtime):
+    job = _recording_job(runtime)
+    edited = client.put(
+        f"/minutes/jobs/{job.id}/participants",
+        json={"participants": [ROOM, {"name": "Carla Dias", "account": "Sala LaCInA"}], "speaker_mode": "voice"},
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["participants"][0] == {
+        "name": "Bruno Sá",
+        "institution": None,
+        "external_id": "u-bruno",
+        "account": "Sala LaCInA",
+    }
+    params = runtime.store.get(job.id).params
+    assert params["speaker_mode"] == "voice" and [p["name"] for p in params["people"]] == ["Bruno Sá", "Carla Dias"]
+
+    # Without speaker_mode the job keeps its own; "auto" removes it.
+    client.put(f"/minutes/jobs/{job.id}/participants", json={"participants": ["Ana"]})
+    assert runtime.store.get(job.id).params["speaker_mode"] == "voice"
+    client.put(f"/minutes/jobs/{job.id}/participants", json={"participants": ["Ana"], "speaker_mode": "auto"})
+    assert "speaker_mode" not in runtime.store.get(job.id).params
+
+
+def test_from_recording_with_a_shared_account_needs_the_main_track(client, runtime, tmp_path):
+    folder = tmp_path / "copy_tracks"
+    write_recording(folder, {"Sala LaCInA": [seg(0.0, 2.0, "Bom dia.")]})
+    (folder / "track_mainAudio-1.wav").unlink()
+    body = {
+        "template": "dell",
+        "header": {"projeto": "X", "data": "01/10/2026"},
+        "tracks_dir": str(folder),
+        "participants": [ROOM, {"name": "Carla Dias", "account": "Sala LaCInA"}],
+    }
+    refused = client.post("/minutes/from-recording", json=body)
+    assert refused.status_code == 422 and "track_mainAudio" in refused.json()["detail"]
+
+    (folder / "track_mainAudio-1.wav").write_bytes(b"")
+    assert client.post("/minutes/from-recording", json=body).status_code == 202
+
+
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+AUDIO_REQUEST = {"template": "dell", "header": {"projeto": "X", "data": "01/10/2026"}, "participants": [ROOM]}
+
+
+@needs_ffmpeg
+def test_from_audio_keeps_the_audio_as_a_16k_wav_and_queues_a_job(client, runtime, tmp_path):
+    source = write_wav(tmp_path / "reuniao.wav", 2, rate=44_100)
+    with open(source, "rb") as f:
+        response = client.post(
+            "/minutes/from-audio",
+            data={"request": json.dumps({**AUDIO_REQUEST, "language": "pt"})},
+            files={"file": ("reuniao.wav", f, "audio/wav")},
+        )
+    assert response.status_code == 202, response.text
+    job = runtime.store.get(response.json()["id"])
+    assert job.kind == "from_audio" and job.params["language"] == "pt" and job.params["people"] == [ROOM]
+    folder = job.params["tracks_dir"]
+    assert os.listdir(folder) == ["track_mainAudio.wav"]  # the upload itself is not kept
+    with wave.open(os.path.join(folder, "track_mainAudio.wav")) as w:
+        assert (w.getframerate(), w.getnchannels()) == (16_000, 1)
+
+
+@needs_ffmpeg
+def test_from_audio_refusals(client, runtime, tmp_path, monkeypatch):
+    def post(request: dict, content: bytes = b"", name: str = "a.webm"):
+        return client.post(
+            "/minutes/from-audio", data={"request": json.dumps(request)}, files={"file": (name, content, "audio/webm")}
+        )
+
+    assert post(AUDIO_REQUEST, b"not audio").status_code == 400
+    assert "invalid_audio" in post(AUDIO_REQUEST, b"not audio").json()["detail"]
+    assert post({**AUDIO_REQUEST, "speaker_mode": "hybrid"}).status_code == 422  # no Teams tracks in an upload
+    assert post({"template": "dell", "header": {}}).status_code == 422
+    monkeypatch.setenv("SPEAKERS_MAX_UPLOAD_MB", "1")
+    assert post(AUDIO_REQUEST, b"0" * (1024 * 1024 + 1)).status_code == 413
+    assert os.listdir(tmp_path / "uploads") == []  # nothing left behind by the refused uploads
+
+
+def test_retry_after_the_audio_expired(client, runtime, tmp_path):
+    folder = tmp_path / "old_tracks"
+    write_recording(folder, {"Ana": [seg(0.0, 2.0, "Fala da Ana.")]})
+    params = {"meeting_url": "https://teams.live.com/meet/1", "tracks_dir": str(folder), "recording_purged_at": "x"}
+    job = _failed(runtime, "record_and_generate", params, "llm_unreachable")
+
+    response = client.post(f"/minutes/jobs/{job.id}/retry")
+
+    assert response.status_code == 409 and "recording_expired" in response.json()["detail"]
