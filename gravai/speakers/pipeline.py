@@ -8,7 +8,8 @@ Speaker identification of a recording (PARTE2.md, sections 3.2 to 3.4).
            are that person, named by Teams, and their speech comes from their own
            track; the other clusters get names from the enrolled voices, and the
            already transcribed track of the shared account is aligned to them;
-  teams  : teams_speakers() gives the "who spoke" list from the tracks and the VAD.
+  teams  : run_teams() names each track after its account and gives the "who
+           spoke" list from the tracks and the VAD (teams_speakers()).
 
 Files, in the recording folder, separated by mode so two modes never mix:
   speaker_segments.<mode>.json                 {name: whisper segments} (segments_path)
@@ -36,6 +37,7 @@ from gravai.models import Session
 from gravai.speakers import audio, diarization, embedding, routing, vad
 from gravai.speakers.alignment import assign_segments
 from gravai.speakers.config import SpeakerSettings
+from gravai.speakers.errors import TranscriptionFailed
 from gravai.speakers.identification import (
     BLEED,
     NO_TURN,
@@ -441,6 +443,37 @@ def teams_speakers(
 # ------------------------------------------------------------- modes
 
 
+def run_teams(
+    tracks_dir: str, session: Session, people: list[dict], *, warnings: list[str] | None = None
+) -> SpeakerReport:
+    """
+    Teams mode on a recording already sliced and transcribed per track: one
+    speaker per Teams account, nothing diarized. Writes speaker_segments.teams.json
+    with each track's whisper segments under the name of the only person of its
+    account (else its display name, as before Part 2). The report file is left
+    alone, so a teams run never spoils the cache of a voice or hybrid run.
+    warnings: carried from the routing.
+    """
+    matched = routing.match_tracks(people, {tid: p.participant_name for tid, p in session.tracks.items()})
+    segments: dict[str, list[dict]] = {}
+    for track_id, participant in session.tracks.items():
+        name, _ = _track_owner(track_id, participant, people, matched)
+        # Two tracks can end up with the same name; keep both instead of mixing them.
+        key = name if name not in segments else f"{name} ({track_id})"
+        wav = _local_path(participant.track.wav_file_path, tracks_dir)
+        segments[key] = _read_segments(_track_segments_path(wav, tracks_dir))
+    write_speaker_segments(tracks_dir, "teams", segments)
+    return SpeakerReport(
+        mode="teams",
+        speakers=teams_speakers(tracks_dir, session, people),
+        warnings=list(warnings or []),
+        diarization_model="",
+        embedding_model="",
+        threshold=0.0,
+        timings={},
+    )
+
+
 def run_voice(
     tracks_dir: str,
     wav_path: str,
@@ -474,7 +507,10 @@ def run_voice(
         whisper_segments = _read_segments(main_segments_path)
     else:
         started = time.perf_counter()
-        whisper_segments = transcribe_wav(wav_path, language)
+        try:
+            whisper_segments = transcribe_wav(wav_path, language)
+        except Exception as exc:
+            raise TranscriptionFailed(f"{exc.__class__.__name__}: {exc}") from exc
         timings["whisper_s"] = time.perf_counter() - started
         with open(main_segments_path, "w", encoding="utf-8") as f:
             json.dump(whisper_segments, f, ensure_ascii=False, indent=2)

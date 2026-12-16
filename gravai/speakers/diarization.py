@@ -19,6 +19,7 @@ from itertools import pairwise
 
 from gravai.speakers import audio
 from gravai.speakers.config import SpeakerSettings
+from gravai.speakers.errors import SpeakerModelsUnavailable
 
 
 @dataclass(frozen=True)
@@ -99,17 +100,23 @@ def result_from_output(output, model: str, seconds: float = 0.0, audio_seconds: 
 
 @lru_cache(maxsize=1)
 def get_pipeline():
-    import torch
-    from pyannote.audio import Pipeline
+    """The diarization pipeline, loaded once. SpeakerModelsUnavailable when it cannot be loaded."""
+    try:
+        import torch
+        from pyannote.audio import Pipeline
+    except ImportError as exc:
+        raise SpeakerModelsUnavailable(f"the 'speakers' extra is not installed: {exc}") from exc
 
     settings = SpeakerSettings()
+    model = settings.SPEAKERS_DIARIZATION_MODEL
     torch.set_num_threads(settings.SPEAKERS_THREADS)
-    pipeline = Pipeline.from_pretrained(settings.SPEAKERS_DIARIZATION_MODEL, token=settings.HF_TOKEN or None)
+    try:
+        pipeline = Pipeline.from_pretrained(model, token=settings.HF_TOKEN or None)
+    except Exception as exc:  # network, gated repository, missing cache: all mean "not available here"
+        raise SpeakerModelsUnavailable(f"could not load {model}: {exc.__class__.__name__}: {exc}") from exc
     if pipeline is None:
-        raise RuntimeError(
-            f"could not load {settings.SPEAKERS_DIARIZATION_MODEL}: accept its terms on Hugging Face and set HF_TOKEN"
-        )
-    pipeline.model_id = settings.SPEAKERS_DIARIZATION_MODEL
+        raise SpeakerModelsUnavailable(f"could not load {model}: accept its terms on Hugging Face and set HF_TOKEN")
+    pipeline.model_id = model
     return pipeline
 
 

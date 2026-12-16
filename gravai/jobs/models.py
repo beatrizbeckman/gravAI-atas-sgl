@@ -38,6 +38,12 @@ class JobResult(BaseModel):
     # Requests sent to the LLM (parts + merge + retries) and the tokens they used; absent on jobs from before 1.5.
     llm_calls: int | None = None
     llm_usage: dict | None = None
+    # Who spoke (PARTE 2), on jobs that transcribe a recording: the mode used (teams, voice or hybrid),
+    # one entry per speaker ({label, name, external_id, similarity, identified, seconds, reason, source})
+    # and the warnings of the identification. Declared so the GET of the job does not drop them.
+    speaker_mode: str | None = None
+    speakers: list[dict] | None = None
+    speaker_warnings: list[str] | None = None
 
 
 class Job(BaseModel):

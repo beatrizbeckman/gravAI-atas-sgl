@@ -19,6 +19,30 @@ dependencies = [
     "tzdata>=2026.5",
 ]
 
+[project.optional-dependencies]
+# Speaker identification (PARTE 2): diarization + voice enrollment. Optional, so the service
+# and the tests run without torch; the Docker image installs it with `uv sync --extra speakers`.
+# torch, torchaudio and torchcodec only work in matching versions, so the three are pinned together.
+speakers = [
+    "pyannote.audio>=4.2,<5",
+    "speechbrain>=1.1.2",
+    "torch==2.8.*",
+    "torchaudio==2.8.*",
+    "torchcodec==0.7.*",
+    "pyannote.metrics>=4.3",
+    "cryptography>=44",  # Fernet: voice vectors encrypted at rest
+]
+
+[tool.uv.sources]
+# CPU-only torch: the default wheels bring CUDA, 2 to 3 GB more for nothing on these servers.
+torch = [{ index = "pytorch-cpu" }]
+torchaudio = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [dependency-groups]
 dev = [
     "pytest>=9.0.2",
@@ -55,6 +79,7 @@ ignore = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["models: needs the real speaker models (RUN_MODEL_TESTS=1)"]
 
 [tool.ruff.format]
 quote-style = "double"

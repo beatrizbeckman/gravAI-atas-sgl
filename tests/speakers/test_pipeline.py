@@ -443,6 +443,29 @@ def test_teams_speakers_from_vad_or_from_the_segments(tmp_path, monkeypatch):
     assert [(m.name, m.seconds) for m in by_vad] == [("Sala LaCInA (Convidado)", 10.0), ("Davi Melo", 4.5)]
 
 
+def test_run_teams_names_the_tracks_and_keeps_two_with_the_same_name_apart(tmp_path):
+    tracks_dir = str(tmp_path)
+    session = make_session(
+        tracks_dir,
+        {
+            "t1": ("Davi Melo (Convidado)", [seg(1, 2, " oi")]),
+            "t2": ("Fulano", [seg(3, 4, " tudo bem")]),
+            "t3": ("Fulano", [seg(5, 6, " tchau")]),
+        },
+    )
+
+    report = pipeline.run_teams(tracks_dir, session, [DAVI], warnings=["possible_shared_account"])
+
+    assert report.mode == "teams" and report.warnings == ["possible_shared_account"]
+    assert [m.name for m in report.speakers] == ["Davi Melo", "Fulano", "Fulano"]
+    assert read_json(pipeline.segments_path(tracks_dir, "teams")) == {
+        "Davi Melo": [seg(1, 2, " oi")],  # the name of the person, without "(Convidado)"
+        "Fulano": [seg(3, 4, " tudo bem")],
+        "Fulano (t3)": [seg(5, 6, " tchau")],  # same display name: kept apart, as before Part 2
+    }
+    assert not os.path.exists(os.path.join(tracks_dir, pipeline.REPORT_FILE))  # the voice/hybrid cache is untouched
+
+
 def test_vad_windows_are_the_slicing_windows(tmp_path):
     start = datetime.fromisoformat("2026-09-29T18:07:38.784062+00:00")
     ms = round(start.timestamp() * 1000)

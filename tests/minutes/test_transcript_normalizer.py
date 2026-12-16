@@ -66,6 +66,25 @@ def test_resolves_container_paths_against_tracks_dir(tmp_path):
     assert load_session_segments(str(tmp_path)) == {"Ana": [seg(0, 1, "oi")]}
 
 
+def test_the_segments_of_the_job_mode_come_first_and_other_modes_are_ignored(tmp_path):
+    session = {
+        "tracks": {
+            "p1": {
+                "participant_name": "Sala LaCInA",
+                "transcription": {"transcription_segments_file_path": str(tmp_path / "track_p1_segments.json")},
+            }
+        }
+    }
+    (tmp_path / "track_p1_segments.json").write_text(json.dumps([seg(0, 1, "oi")]), encoding="utf-8")
+    (tmp_path / "session_transcription.json").write_text(json.dumps(session), encoding="utf-8")
+    (tmp_path / "speaker_segments.voice.json").write_text(json.dumps({"Ana Lima": [seg(0, 1, "oi")]}), encoding="utf-8")
+
+    assert load_session_segments(str(tmp_path), "voice") == {"Ana Lima": [seg(0, 1, "oi")]}
+    # No file of this mode (or no mode): the per-track transcription, named by Teams.
+    assert load_session_segments(str(tmp_path), "hybrid") == {"Sala LaCInA": [seg(0, 1, "oi")]}
+    assert load_session_segments(str(tmp_path)) == {"Sala LaCInA": [seg(0, 1, "oi")]}
+
+
 def test_drops_known_hallucinations_and_loops():
     result = normalize_segments(
         {

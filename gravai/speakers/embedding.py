@@ -13,6 +13,7 @@ from functools import lru_cache
 
 from gravai.speakers import audio
 from gravai.speakers.config import SpeakerSettings
+from gravai.speakers.errors import SpeakerModelsUnavailable
 
 MODEL_ID = "speechbrain/spkrec-ecapa-voxceleb"
 
@@ -109,7 +110,13 @@ class VoiceEncoder(SegmentEmbedder):
 
 @lru_cache(maxsize=1)
 def get_encoder() -> SegmentEmbedder:
+    """The voice encoder, loaded once. SpeakerModelsUnavailable when it cannot be loaded."""
     settings = SpeakerSettings()
     model_id = settings.SPEAKERS_EMBEDDING_MODEL
     savedir = os.path.join(settings.HF_HOME, "speechbrain", model_id.split("/")[-1]) if settings.HF_HOME else None
-    return VoiceEncoder(model_id, savedir=savedir, threads=settings.SPEAKERS_THREADS)
+    try:
+        return VoiceEncoder(model_id, savedir=savedir, threads=settings.SPEAKERS_THREADS)
+    except ImportError as exc:
+        raise SpeakerModelsUnavailable(f"the 'speakers' extra is not installed: {exc}") from exc
+    except Exception as exc:  # network, missing cache, broken download
+        raise SpeakerModelsUnavailable(f"could not load {model_id}: {exc.__class__.__name__}: {exc}") from exc

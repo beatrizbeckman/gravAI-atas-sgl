@@ -6,6 +6,7 @@ from difflib import SequenceMatcher
 
 from gravai.legacy.handle_data.filter_participant_info import get_all_speakers_info
 from gravai.models import Utterance
+from gravai.speakers import pipeline as speaker_pipeline
 
 SESSION_TRANSCRIPTION_FILE = "session_transcription.json"
 
@@ -20,14 +21,25 @@ HALLUCINATION_PATTERN = re.compile(
 )
 
 
-def load_session_segments(tracks_dir: str) -> dict[str, list[dict]]:
+def load_session_segments(tracks_dir: str, mode: str | None = None) -> dict[str, list[dict]]:
     """
     Returns {speaker_name: raw whisper segments} for a recording folder.
 
-    Uses session_transcription.json (written by /transcribe) when present. The
+    mode: the speaker mode of the job. Its speaker_segments.<mode>.json, when
+    present, comes first: it already has the names given by the speaker
+    identification. Files of other modes are never read, so reprocessing a
+    recording in another mode cannot mix the two.
+
+    Otherwise uses session_transcription.json (written by /transcribe). The
     paths inside it are container paths (/app/tmp/...), so when they do not
     exist as written they are resolved by file name against tracks_dir.
     """
+    if mode:
+        identified = speaker_pipeline.segments_path(tracks_dir, mode)
+        if os.path.isfile(identified):
+            with open(identified, encoding="utf-8") as f:
+                return json.load(f)
+
     path = os.path.join(tracks_dir, SESSION_TRANSCRIPTION_FILE)
     if not os.path.isfile(path):
         # Older recordings only have the per-track files; names come from the VAD timeline.
@@ -151,8 +163,8 @@ def _merge_turns(utterances: list[Utterance], merge_gap_s: float) -> list[Uttera
     return merged
 
 
-def normalize_session(tracks_dir: str, **kwargs) -> list[Utterance]:
-    return normalize_segments(load_session_segments(tracks_dir), **kwargs)
+def normalize_session(tracks_dir: str, mode: str | None = None, **kwargs) -> list[Utterance]:
+    return normalize_segments(load_session_segments(tracks_dir, mode), **kwargs)
 
 
 def save_transcript(utterances: list[Utterance], output_path: str) -> None:
@@ -167,9 +179,12 @@ if __name__ == "__main__":
     parser.add_argument("tracks_dir", help="recording folder (the *_tracks directory)")
     parser.add_argument("-o", "--output", help="write the transcript as JSON to this file")
     parser.add_argument("--no-merge", action="store_true", help="keep whisper segments as they are")
+    parser.add_argument(
+        "--mode", choices=["teams", "voice", "hybrid"], help="use the speaker names of this speaker mode's run"
+    )
     args = parser.parse_args()
 
-    transcript = normalize_session(args.tracks_dir, merge_gap_s=None if args.no_merge else 1.0)
+    transcript = normalize_session(args.tracks_dir, args.mode, merge_gap_s=None if args.no_merge else 1.0)
 
     if args.output:
         save_transcript(transcript, args.output)

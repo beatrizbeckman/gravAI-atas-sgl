@@ -1,5 +1,4 @@
 import io
-import json
 import time
 
 import pytest
@@ -10,21 +9,8 @@ from gravai.api.minutes import DOCX_MEDIA_TYPE, router
 from gravai.jobs.runtime import JobsRuntime
 from gravai.jobs.store import JobStore
 from gravai.minutes import llm
-
-
-def seg(start, end, text):
-    return {"id": 0, "start": start, "end": end, "text": text, "no_speech_prob": 0.0}
-
-
-def write_recording(folder, speakers):
-    folder.mkdir(parents=True, exist_ok=True)
-    tracks = {}
-    for i, (name, segments) in enumerate(speakers.items()):
-        pid = f"speaking-element-{i}"
-        path = folder / f"track_{pid}_transcription_segments.json"
-        path.write_text(json.dumps(segments), encoding="utf-8")
-        tracks[pid] = {"participant_name": name, "transcription": {"transcription_segments_file_path": str(path)}}
-    (folder / "session_transcription.json").write_text(json.dumps({"tracks": tracks}), encoding="utf-8")
+from gravai.speakers.identification import Match
+from tests.recordings import seg, teams_report, write_recording
 
 
 @pytest.fixture
@@ -521,6 +507,39 @@ def test_retry_with_a_recording_generates_again_without_recording(client, runtim
     assert done.status == "done", done.error
 
 
+def test_the_job_shows_who_spoke(client, runtime, tmp_path, monkeypatch):
+    folder = tmp_path / "rec_tracks"
+    write_recording(folder, {"Sala": [seg(0.0, 2.0, "Bom dia.")]})
+    report = teams_report()
+    report.mode, report.warnings = "voice", ["enrollment_too_short"]
+    report.speakers = [Match("SPEAKER_00", "Não identificado 1", None, 0.31, False, 2.0, "below_threshold")]
+    monkeypatch.setattr("gravai.jobs.executors._transcribe", lambda tracks_dir, job: report)
+    job = runtime.store.create(
+        "record_and_generate",
+        "dell",
+        {"projeto": "X", "data": "01/10/2026"},
+        {"meeting_url": "https://teams.live.com/meet/1", "tracks_dir": str(folder), "participants": ["Ana"]},
+    )
+    runtime.store.update(job.id, status="running", stage="waiting")  # recorded already
+    assert runtime.worker.run(job.id).status == "done"
+
+    result = client.get(f"/minutes/jobs/{job.id}").json()["result"]
+
+    assert result["speaker_mode"] == "voice" and result["speaker_warnings"] == ["enrollment_too_short"]
+    assert result["speakers"] == [
+        {
+            "label": "SPEAKER_00",
+            "name": "Não identificado 1",
+            "external_id": None,
+            "similarity": 0.31,
+            "identified": False,
+            "seconds": 2.0,
+            "reason": "below_threshold",
+            "source": "voice",
+        }
+    ]
+
+
 def test_retry_refuses_what_cannot_help(client, runtime, tmp_path, dell_body):
     no_audio = _failed(runtime, "record_and_generate", {"meeting_url": "https://teams.live.com/meet/1"}, "no_audio")
     assert client.post(f"/minutes/jobs/{no_audio.id}/retry").status_code == 409
@@ -724,7 +743,7 @@ def test_participants_edited_during_the_recording_reach_the_minutes(client, runt
         return Prepared(params={"tracks_dir": str(folder)}, header={"projeto": "X", "data": "01/10/2026"})
 
     monkeypatch.setitem(runtime.worker.preparers, "record_and_generate", record)
-    monkeypatch.setattr("gravai.jobs.executors._transcribe", lambda tracks_dir, language=None: None)
+    monkeypatch.setattr("gravai.jobs.executors._transcribe", teams_report)
     job = client.post(
         "/minutes/record-and-generate",
         json={

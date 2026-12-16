@@ -3,10 +3,14 @@ The three job kinds of the contract, as executors for JobWorker.
 
     from_transcript      params: utterances, participants?, custom?
     from_recording       params: tracks_dir, participants?, custom?
-    record_and_generate  params: meeting_url, max_recording_seconds?, participants?, custom?
+    record_and_generate  params: meeting_url, max_recording_seconds?, participants?, people?,
+                                 speaker_mode?, custom?
 
 All of them end in generate_minutes(); the first two differ only in where the
-utterances come from, the third also records and transcribes first.
+utterances come from, the third also records and transcribes first. Its
+transcription labels the speakers in one of three modes (PARTE2.md, 3.5):
+teams (one speaker per Teams account), voice (diarization + enrolled voices on
+the mixed audio) or hybrid (both, for a shared account among individual ones).
 
 record_and_generate has a preparer too (PREPARERS): the recording itself, which the
 worker runs in its own thread so several meetings can be recorded at once, while
@@ -31,8 +35,13 @@ from gravai.minutes.generate import (
 from gravai.minutes.meeting_time import fill_meeting_time, recording_span
 from gravai.minutes.transcript_normalizer import normalize_session
 from gravai.minutes.usage_log import cost, log_generation
+from gravai.models import Session
 from gravai.recording import pipeline
 from gravai.recording.utils import JoinFailed, NotAdmitted
+from gravai.speakers import pipeline as speakers
+from gravai.speakers import routing, vad
+from gravai.speakers.errors import SpeakerModelsUnavailable, TranscriptionFailed
+from gravai.speakers.store import SpeakerStoreUnconfigured
 
 Progress = Callable[[str], None]
 
@@ -76,13 +85,10 @@ def run_record_and_generate(job: Job, progress: Progress) -> ExecutionOutcome:
         prepared = record_meeting_step(job, progress)
         tracks_dir, header = prepared.params["tracks_dir"], prepared.header
     progress("transcribing")
-    # "Generate again" after an LLM failure reuses the transcription whisper already wrote.
-    reuse = job.params.get("retry") and os.path.isfile(os.path.join(tracks_dir, pipeline.SESSION_TRANSCRIPTION_FILE))
-    if not reuse:
-        _transcribe(tracks_dir, job.params.get("language"))
+    report = _transcribe(tracks_dir, job)
     progress("normalizing")
-    utterances = _normalize(tracks_dir)
-    return _generate(job, utterances, progress, header)
+    utterances = _normalize(tracks_dir, report.mode)
+    return _generate(job, utterances, progress, header, report)
 
 
 EXECUTORS = {
@@ -99,7 +105,13 @@ PREPARERS = {
 # ------------------------------------------------------------------ steps
 
 
-def _generate(job: Job, utterances: list, progress: Progress, header: dict | None = None) -> ExecutionOutcome:
+def _generate(
+    job: Job,
+    utterances: list,
+    progress: Progress,
+    header: dict | None = None,
+    speaker_report: speakers.SpeakerReport | None = None,
+) -> ExecutionOutcome:
     header = header if header is not None else job.header
     filename = suggest_filename(job.template, header)
     output_path = os.path.join(minutes_output_dir(), job.id, filename)
@@ -123,18 +135,23 @@ def _generate(job: Job, utterances: list, progress: Progress, header: dict | Non
     if usd is not None:
         usage["cost_usd"] = usd
         usage["cost_per_meeting_hour_usd"] = usd_per_hour
+    public = {
+        "download_url": download_url(job.id),
+        "filename": filename,
+        "participants": result.participants,
+        "utterances": result.utterances,
+        "parts": result.parts,
+        "llm_model": result.llm_model,
+        "generation_seconds": result.generation_seconds,
+        "llm_calls": result.llm_calls,
+        "llm_usage": usage,
+    }
+    if speaker_report is not None:
+        public["speaker_mode"] = speaker_report.mode
+        public["speakers"] = [m.to_dict() for m in speaker_report.speakers]
+        public["speaker_warnings"] = speaker_report.warnings
     return ExecutionOutcome(
-        result={
-            "download_url": download_url(job.id),
-            "filename": filename,
-            "participants": result.participants,
-            "utterances": result.utterances,
-            "parts": result.parts,
-            "llm_model": result.llm_model,
-            "generation_seconds": result.generation_seconds,
-            "llm_calls": result.llm_calls,
-            "llm_usage": usage,
-        },
+        result=public,
         docx_path=output_path,
         minutes=result.minutes,
         participants=result.participants,
@@ -142,11 +159,11 @@ def _generate(job: Job, utterances: list, progress: Progress, header: dict | Non
     )
 
 
-def _normalize(tracks_dir: str) -> list:
+def _normalize(tracks_dir: str, speaker_mode: str | None = None) -> list:
     if not os.path.isdir(tracks_dir):
         raise MinutesError("transcription_failed", f"recording folder not found: {tracks_dir}")
     try:
-        return [u.model_dump() for u in normalize_session(tracks_dir)]
+        return [u.model_dump() for u in normalize_session(tracks_dir, speaker_mode)]
     except (FileNotFoundError, KeyError, ValueError, json.JSONDecodeError) as exc:
         raise MinutesError("transcription_failed", f"could not read the transcription in {tracks_dir}: {exc}") from exc
 
@@ -176,26 +193,93 @@ def _record(job: Job, progress: Progress) -> str:
         raise MinutesError("recording_failed", f"{exc.__class__.__name__}: {exc}") from exc
 
 
-def _has_main_audio(tracks_dir: str) -> bool:
-    return os.path.isdir(tracks_dir) and any(
-        f.startswith("track_mainAudio") and f.endswith(".wav") for f in os.listdir(tracks_dir)
-    )
+def _people(params: dict) -> list[dict]:
+    """
+    Who is in the meeting, as {name, external_id, account}. Clients that only
+    send names (participants) have their own account each, so they get the
+    teams mode, as before Part 2.
+    """
+    if params.get("people"):
+        return params["people"]
+    return [{"name": name, "external_id": None, "account": None} for name in params.get("participants") or []]
 
 
-def _transcribe(tracks_dir: str, language: str | None = None) -> None:
+def _transcribe(tracks_dir: str, job: Job) -> speakers.SpeakerReport:
     """
-    Slices the tracks and runs whisper on each one (same steps as POST /transcribe), in the
-    meeting's language. "no_audio" when the bot was inside but captured no audio or nobody
-    spoke (Teams never lit anyone's speaking indicator).
+    Transcribes the recording and labels who spoke, in the speaker mode of the
+    job (params.speaker_mode, default "auto": decided from people[].account).
+
+      teams  : the main track sliced per account (VAD), whisper on each track;
+      voice  : whisper once on the main track, diarization and enrolled voices;
+      hybrid : teams for the individual accounts, voice for the shared one.
+
+    "Generate again" (params.retry) reuses what is already on disk: the
+    per-track transcription, and the speaker identification keeps its own cache
+    (it redoes the diarization only when people, mode, tau or models changed).
+
+    Errors: no_audio (nothing captured, or nobody spoke in teams/hybrid),
+    transcription_failed (slicing or whisper), speaker_models_unavailable (the
+    "speakers" extra, a model or the voice store is not available on this
+    server), diarization_failed (anything else in the speaker identification).
     """
-    if not _has_main_audio(tracks_dir):
+    main_wav = vad.main_track_path(tracks_dir)
+    if main_wav is None:
         raise MinutesError("no_audio", f"no meeting audio was captured in {tracks_dir}")
+    params = job.params
+    people = _people(params)
+    language = params.get("language")
+    reuse = bool(params.get("retry"))
+    requested = params.get("speaker_mode") or "auto"
+
+    # voice needs only the main track; the other modes need the tracks, and "auto" needs their names to decide.
+    session, slicing_error = None, None
+    if requested != "voice":
+        try:
+            session = _session(tracks_dir, reuse)
+        except Exception as exc:
+            slicing_error = exc
+    track_names = [p.participant_name for p in session.tracks.values()] if session else []
+    mode, warnings = routing.resolve_mode(requested, job.kind, people, track_names)
+
+    if mode != "voice":
+        if slicing_error is not None:
+            raise MinutesError(
+                "transcription_failed", f"{slicing_error.__class__.__name__}: {slicing_error}"
+            ) from slicing_error
+        if not session.tracks:
+            raise MinutesError("no_audio", "nobody spoke while the bot was in the meeting")
+        _transcribe_tracks(tracks_dir, session, language, reuse)
+
     try:
-        _, session = pipeline.slice_tracks(tracks_dir)
+        if mode == "voice":
+            return speakers.run_voice(tracks_dir, main_wav, people, language, warnings=warnings)
+        if mode == "hybrid":
+            report = speakers.run_hybrid(tracks_dir, session, people, language)
+            report.warnings = warnings + [w for w in report.warnings if w not in warnings]
+            return report
+        return speakers.run_teams(tracks_dir, session, people, warnings=warnings)
+    except TranscriptionFailed as exc:
+        raise MinutesError("transcription_failed", str(exc)) from exc
+    except (SpeakerModelsUnavailable, SpeakerStoreUnconfigured, ImportError) as exc:
+        raise MinutesError("speaker_models_unavailable", f"{exc.__class__.__name__}: {exc}") from exc
     except Exception as exc:
-        raise MinutesError("transcription_failed", f"{exc.__class__.__name__}: {exc}") from exc
-    if not session.tracks:
-        raise MinutesError("no_audio", "nobody spoke while the bot was in the meeting")
+        raise MinutesError("diarization_failed", f"{exc.__class__.__name__}: {exc}") from exc
+
+
+def _session(tracks_dir: str, reuse: bool) -> Session:
+    """The participant tracks of the recording: from the previous transcription when reusing, else sliced now."""
+    transcription = os.path.join(tracks_dir, pipeline.SESSION_TRANSCRIPTION_FILE)
+    if reuse and os.path.isfile(transcription):
+        with open(transcription, encoding="utf-8") as f:
+            return Session.model_validate(json.load(f))
+    _, session = pipeline.slice_tracks(tracks_dir)
+    return session
+
+
+def _transcribe_tracks(tracks_dir: str, session: Session, language: str | None, reuse: bool) -> None:
+    """Whisper on each participant track, in the meeting's language, unless reusing a transcription on disk."""
+    if reuse and os.path.isfile(os.path.join(tracks_dir, pipeline.SESSION_TRANSCRIPTION_FILE)):
+        return
     try:
         pipeline.transcribe_tracks(tracks_dir, session, language)
     except Exception as exc:
