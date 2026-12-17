@@ -13,7 +13,7 @@ services:
     # Chromium needs more shared memory than Docker's 64 MB default to render Teams.
     shm_size: "1gb"
     restart: unless-stopped
-    entrypoint: ["uv", "run", "fastapi", "run", "gravai/api/app.py", "--host", "0.0.0.0", "--port", "8000"]
+    entrypoint: ["uv", "run", "--extra", "speakers", "fastapi", "run", "gravai/api/app.py", "--host", "0.0.0.0", "--port", "8000"]
 
   whisper:
     build:
