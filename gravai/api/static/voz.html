@@ -38,15 +38,14 @@
       </div>
 
       <!-- Who -->
-      <section class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <!-- The person is shown by name only. The identifier (external_id = the SGL user) stays hidden: it
+           comes in the URL or from "Abrir" and links the voice to the user, without being shown. -->
+      <section>
         <label class="form-control">
           <span class="label-text mb-2 text-sm">Nome <span class="text-error">*</span></span>
           <input id="nome" type="text" class="input input-bordered w-full" maxlength="200" placeholder="Ex.: Ana Lima">
         </label>
-        <label class="form-control">
-          <span class="label-text mb-2 text-sm">Identificador <span class="text-base-content/50">(no SGL, o usuário)</span></span>
-          <input id="ext" type="text" class="input input-bordered w-full" maxlength="100" placeholder="Ex.: sgl-5">
-        </label>
+        <input id="ext" type="hidden">
       </section>
 
       <!-- Current status of this person -->
@@ -134,7 +133,7 @@
   if (EMBED) document.documentElement.classList.add("embed");
   $("nome").value = params.get("name") || "";
   $("ext").value = params.get("external_id") || "";
-  if (EMBED) { $("nome").readOnly = true; $("ext").readOnly = true; }  // the SGL user: only their own voice
+  if (EMBED) $("nome").readOnly = true;  // the SGL user: only their own voice
 
   // ------------------------------------------------------------------ API
   // Same key handling as /demo/sgl: asked on the first 401, kept in this tab only (sessionStorage is
@@ -233,7 +232,9 @@
     } else return;
     avisarPagina(); carregarStatus(); carregarTodos();
   });
-  $("ext").addEventListener("change", carregarStatus);
+  // The identifier is hidden: typing another name means another person, so it is dropped (the API makes a
+  // new one) instead of adding this voice to whoever was opened before.
+  $("nome").addEventListener("input", () => { if (ext()) { $("ext").value = ""; carregarStatus(); } });
 
   // --------------------------------------------------------- recording
   // One MediaRecorder session: start -> read the text -> pause -> free speech -> resume ... stop. One file.
@@ -347,8 +348,9 @@
     if (r.warnings.includes("enrollment_incomplete")) avisos.push(`Grave mais uma amostra para chegar a ${MIN_TOTAL_S} s de fala; até lá o cadastro não é usado nas reuniões.`);
     if (r.warnings.includes("inconsistent_samples")) avisos.push("As amostras parecem de vozes diferentes. Se não foi você em todas, apague e grave de novo.");
     const el = $("resultado");
-    el.className = `alert ${avisos.length ? "alert-warning" : "alert-success"} alert-soft flex-col items-start text-sm`;
-    el.innerHTML = `<span><b>${r.created ? "Voz cadastrada." : "Amostra acrescentada."}</b> Detectamos ${segundos(r.speech_seconds)} de fala nesta amostra; total ${segundos(r.total_speech_seconds)}. O áudio já foi apagado.</span>${avisos.map((a) => `<span>${esc(a)}</span>`).join("")}`;
+    // One block, the warnings under the summary (the daisyUI alert is a grid: loose spans become narrow columns).
+    el.className = `alert ${avisos.length ? "alert-warning" : "alert-success"} alert-soft text-sm`;
+    el.innerHTML = `<div class="flex flex-col gap-1"><p><b>${r.created ? "Voz cadastrada." : "Amostra acrescentada."}</b> Detectamos ${segundos(r.speech_seconds)} de fala nesta amostra; total ${segundos(r.total_speech_seconds)}. O áudio já foi apagado.</p>${avisos.map((a) => `<p class="font-semibold">${esc(a)}</p>`).join("")}</div>`;
   }
 
   // ---------------------------------------------------- everyone enrolled
@@ -357,9 +359,9 @@
     const el = $("todos");
     try {
       const { speakers } = await api("/speakers?limit=500");
-      el.innerHTML = speakers.length ? `<table class="table table-sm"><thead><tr><th>Nome</th><th>Identificador</th><th>Fala</th><th></th></tr></thead><tbody>${speakers.map((s) => {
+      el.innerHTML = speakers.length ? `<table class="table table-sm"><thead><tr><th>Nome</th><th>Fala</th><th></th></tr></thead><tbody>${speakers.map((s) => {
         const total = s.samples.reduce((t, a) => t + a.speech_seconds, 0);
-        return `<tr><td>${esc(s.name)}</td><td class="font-mono text-xs">${esc(s.external_id || "—")}</td>
+        return `<tr><td>${esc(s.name)}</td>
           <td>${segundos(total)} <span class="text-base-content/50">(${s.samples.length})</span>${total < MIN_TOTAL_S || s.stale ? ' <span class="badge badge-warning badge-soft badge-xs">incompleto</span>' : ""}</td>
           <td class="text-right"><button type="button" class="btn btn-ghost btn-xs" data-abrir="${esc(s.external_id || "")}" data-nome="${esc(s.name)}">Abrir</button></td></tr>`;
       }).join("")}</tbody></table>` : '<p class="text-base-content/60">Ninguém cadastrou a voz ainda.</p>';
