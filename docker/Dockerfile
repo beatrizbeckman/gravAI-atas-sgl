@@ -37,10 +37,12 @@ ENV PATH="/app/.venv/bin:${PATH}"
 
 COPY pyproject.toml uv.lock /app/
 
-RUN uv sync
+# --extra speakers: torch (CPU wheels), pyannote and speechbrain for the speaker identification.
+# Every later `uv run` must repeat --extra speakers: without it uv re-syncs and removes torch.
+RUN uv sync --extra speakers
 
 COPY . /app
 
 # Run this after container finished building
-RUN uv run playwright install-deps
-RUN uv run playwright install
+RUN uv run --extra speakers playwright install-deps chromium
+RUN uv run --extra speakers playwright install chromium
