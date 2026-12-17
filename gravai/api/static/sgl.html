@@ -1584,12 +1584,16 @@
     llm_invalid_response: { msg: "Não foi possível gerar a ata", detalhe: "A IA respondeu num formato que não deu para transformar em ata. A transcrição está guardada: dá para gerar a ata de novo.", acao: "gerar" },
     speaker_models_unavailable: { msg: "Reconhecimento de voz indisponível", detalhe: "O servidor do GravAI não tem os modelos de reconhecimento de voz instalados. A gravação está guardada; avise o responsável pelo GravAI.", acao: null },
     diarization_failed: { msg: "Erro ao reconhecer as vozes", detalhe: "A reunião foi gravada, mas o reconhecimento de quem falou deu erro. A gravação está guardada: dá para processar de novo.", acao: "transcrever" },
-    internal: { msg: "Erro interno no GravAI", detalhe: "Um erro inesperado no GravAI (por exemplo, o servidor reiniciou no meio do processo).", acao: null },
+    internal: { msg: "Erro interno no GravAI", detalhe: "Um erro inesperado no GravAI (por exemplo, o servidor reiniciou no meio do processo). Dá para tentar de novo: se a reunião já tinha sido gravada, a gravação é processada de novo; se não, o bot entra de novo na reunião.", acao: "tentar" },
   };
+  const ENTRANDO = 'O bot está entrando de novo. Admita o "GravAI Bot" na sala de espera do Teams.';
   const ACAO = {
-    entrar: { rotulo: "Entrar novamente na reunião", ok: 'O bot está entrando de novo. Admita o "GravAI Bot" na sala de espera do Teams.' },
+    entrar: { rotulo: "Entrar novamente na reunião", ok: ENTRANDO },
     transcrever: { rotulo: "Reprocessar transcrição", ok: "Transcrevendo a gravação de novo." },
     gerar: { rotulo: "Gerar ata novamente", ok: "Gerando a ata de novo." },
+    // internal: the list does not know if the meeting was recorded; the answer of /retry tells it
+    // (a bot meeting back to "queued" had no recording, so the bot joins again).
+    tentar: { rotulo: "Tentar novamente", ok: (j) => (j?.kind === "record_and_generate" && j.status === "queued" ? ENTRANDO : "Processando a reunião de novo.") },
   };
   let jobs = [];
   let pagina = 1;
@@ -1728,8 +1732,9 @@
       // Same job again: the API decides between recording again and reusing the recording.
       b.disabled = true;
       try {
-        await api(`/minutes/jobs/${b.dataset.refazer}/retry`, { method: "POST" });
-        toast(ACAO[b.dataset.acao].ok, "success");
+        const novo = await api(`/minutes/jobs/${b.dataset.refazer}/retry`, { method: "POST" });
+        const ok = ACAO[b.dataset.acao].ok;
+        toast(typeof ok === "function" ? ok(novo) : ok, "success");
         loadAtas();
       } catch (err) {
         // The audio is deleted 30 days after the meeting (RECORDING_RETENTION_DAYS): 409 recording_expired.

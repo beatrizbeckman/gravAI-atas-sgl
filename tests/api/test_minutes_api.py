@@ -487,7 +487,7 @@ def _failed(runtime, kind, params, code):
     return runtime.store.update(job.id, status="failed", error={"code": code, "message": "x"})
 
 
-@pytest.mark.parametrize("code", ["not_admitted", "join_cancelled", "join_failed", "recording_failed"])
+@pytest.mark.parametrize("code", ["not_admitted", "join_cancelled", "join_failed", "recording_failed", "internal"])
 def test_retry_without_a_recording_sends_the_bot_again(client, runtime, code):
     job = _failed(runtime, "record_and_generate", {"meeting_url": "https://teams.live.com/meet/1"}, code)
     response = client.post(f"/minutes/jobs/{job.id}/retry")
@@ -497,11 +497,13 @@ def test_retry_without_a_recording_sends_the_bot_again(client, runtime, code):
     assert body["finished_at"] is None
 
 
-def test_retry_with_a_recording_generates_again_without_recording(client, runtime, tmp_path):
+# internal: the server restarted mid-process; sgl.html tells the two cases apart by this answer.
+@pytest.mark.parametrize("code", ["llm_unreachable", "internal"])
+def test_retry_with_a_recording_generates_again_without_recording(client, runtime, tmp_path, code):
     folder = tmp_path / "rec_tracks"
     write_recording(folder, {"Ana": [seg(0.0, 2.0, "Fala da Ana.")]})
     params = {"meeting_url": "https://teams.live.com/meet/1", "tracks_dir": str(folder)}
-    job = _failed(runtime, "record_and_generate", params, "llm_unreachable")
+    job = _failed(runtime, "record_and_generate", params, code)
 
     response = client.post(f"/minutes/jobs/{job.id}/retry")
     assert response.status_code == 202
