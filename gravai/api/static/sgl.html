@@ -102,7 +102,7 @@
       <!-- Shown while the logged user has no voice enrolled (GET /speakers?external_id=). -->
       <div id="faixa-voz" role="status" class="alert alert-info alert-soft mt-4 hidden">
         <span class="flex-1">Você ainda não cadastrou sua voz. Com ela, o GravAI identifica a sua fala mesmo quando mais de uma pessoa participa da reunião pelo mesmo computador.</span>
-        <button type="button" class="btn btn-sm btn-info" data-minha-voz>Cadastrar minha voz</button>
+        <button type="button" class="btn btn-sm btn-info flex-none whitespace-nowrap" data-minha-voz>Cadastrar minha voz</button>
       </div>
 
       <!-- Empty state -->
@@ -265,22 +265,22 @@
             <button type="button" id="editar-membros" class="link link-hover text-base-content/50 ml-auto text-xs" title="Só nesta simulação: no SGL, os membros vêm do projeto">Editar membros (simulação)</button>
           </div>
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span class="text-base-content/70">Membros do projeto · <span id="marcados"></span></span>
+            <span class="text-base-content/70">Membros do projeto · <span id="instituicao-membros"></span> · <span id="marcados"></span></span>
             <span class="flex gap-4">
               <button type="button" id="marcar-todos" class="link link-info link-hover">Marcar todos</button>
               <button type="button" id="desmarcar" class="link link-info link-hover">Desmarcar</button>
             </span>
           </div>
           <div id="membros" class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"></div>
+          <p id="aviso-voz" role="status" class="text-base-content/60 mt-2 hidden text-xs"></p>
           <div class="mt-5">
-            <div class="mb-2 flex items-center justify-between gap-2 text-sm">
+            <div class="flex items-center justify-between gap-2 text-sm">
               <span>Participantes externos <span class="text-base-content/50">(opcional)</span></span>
-              <button type="button" id="add-externo" class="link link-info link-hover text-sm">+ Adicionar participante externo</button>
+              <button type="button" id="add-externo" class="link link-info link-hover text-sm">+ Adicionar</button>
             </div>
+            <p class="text-base-content/60 mb-2 text-xs">Pessoas de fora do projeto. Na ata, a instituição aparece ao lado do nome.</p>
             <div id="externos" class="flex flex-col gap-2"></div>
-            <span class="text-base-content/60 mt-2 block text-xs">Quem estiver marcado ou listado aqui entra na ata com a instituição ao lado do nome. Os membros do projeto já vêm com a instituição do laboratório.</span>
           </div>
-          <div id="aviso-voz" role="alert" class="alert alert-warning alert-soft mt-4 hidden text-sm"></div>
           <!-- Consent for this meeting: voices compared with the enrollments, transcript sent to the AI provider. -->
           <label id="bloco-consentimento" class="bg-base-200 mt-4 hidden cursor-pointer items-start gap-3 rounded-md p-4 text-sm">
             <input id="consentimento-voz" type="checkbox" class="checkbox checkbox-sm checkbox-info mt-0.5">
@@ -1329,12 +1329,13 @@
   function seloVoz(m) {
     if (vozesErro) return `<span class="badge badge-ghost badge-xs" title="${esc(vozesErro)}">voz indisponível</span>`;
     const sp = vozes[externalId(m)];
-    if (vozPronta(sp)) return '<span class="badge badge-success badge-soft badge-xs whitespace-nowrap">🎙 voz cadastrada</span>';
-    return `<button type="button" class="badge badge-warning badge-soft badge-xs cursor-pointer whitespace-nowrap" data-voz-de="${esc(m.id)}" title="Cadastrar a voz">${sp ? "voz incompleta" : "sem voz"}</button>`;
+    if (vozPronta(sp)) return '<span class="text-success flex-none text-xs whitespace-nowrap">🎙 Voz cadastrada</span>';
+    // A real button: "sem voz" as a badge did not look clickable.
+    return `<button type="button" class="btn btn-xs btn-warning btn-soft flex-none whitespace-nowrap" data-voz-de="${esc(m.id)}">🎙 ${sp ? "Completar voz" : "Cadastrar voz"}</button>`;
   }
-  const localBotoes = (tipo, chave, sala) => `<span class="join self-start">
-      <button type="button" class="join-item btn btn-xs ${sala ? "btn-info" : ""}" data-local="${tipo}" data-chave="${esc(chave)}" data-sala="1">Conta compartilhada</button>
-      <button type="button" class="join-item btn btn-xs ${sala ? "" : "btn-info"}" data-local="${tipo}" data-chave="${esc(chave)}" data-sala="0">Própria conta</button></span>`;
+  const localBotoes = (tipo, chave, sala, largo) => `<span class="join ${largo ? "w-full" : "self-start"}">
+      <button type="button" class="join-item btn btn-xs ${largo ? "flex-1 whitespace-nowrap px-1.5" : ""} ${sala ? "btn-info" : "btn-ghost bg-base-300"}" data-local="${tipo}" data-chave="${esc(chave)}" data-sala="1">Conta compartilhada</button>
+      <button type="button" class="join-item btn btn-xs ${largo ? "flex-1 whitespace-nowrap px-1.5" : ""} ${sala ? "btn-ghost bg-base-300" : "btn-info"}" data-local="${tipo}" data-chave="${esc(chave)}" data-sala="0">Própria conta</button></span>`;
 
   function renderMembros() {
     const hibrido = modo() === "hybrid";
@@ -1342,11 +1343,12 @@
       const on = marcados.has(m.name);
       // The badge matters only for who speaks through the room's account (the others are told apart by Teams).
       const selo = modo() !== "teams" && (!hibrido || (on && naSala.has(m.name))) ? seloVoz(m) : "";
-      return `<label title="${esc(m.funcao || "")}" class="flex cursor-pointer flex-col gap-2 rounded-md border px-4 py-3 text-sm transition ${on ? "border-info/50 bg-info/10" : "border-base-300 hover:border-base-content/30"}">
-        <span class="flex items-center gap-3"><input type="checkbox" class="checkbox checkbox-sm checkbox-info" data-membro="${esc(m.name)}" ${on ? "checked" : ""}><span class="flex flex-1 flex-col"><span>${esc(m.name)}</span><span class="text-base-content/50 text-xs">${esc(SGL.instituicaoPadrao)}</span></span>${selo}</span>
-        ${hibrido && on ? localBotoes("membro", m.name, naSala.has(m.name)) : ""}</label>`;
+      return `<label title="${esc(m.funcao || "")}" class="flex cursor-pointer flex-col gap-3 rounded-md border px-3.5 py-3 text-sm transition ${on ? "border-info/50 bg-info/10" : "border-base-300 hover:border-base-content/30"}">
+        <span class="flex min-h-8 items-center gap-2.5"><input type="checkbox" class="checkbox checkbox-sm checkbox-info" data-membro="${esc(m.name)}" ${on ? "checked" : ""}><span class="min-w-0 flex-1 truncate">${esc(m.name)}</span>${selo}</span>
+        ${hibrido && on ? localBotoes("membro", m.name, naSala.has(m.name), true) : ""}</label>`;
     }).join("");
     $("marcados").textContent = `${marcados.size} de ${membrosProjeto().length} marcados`;
+    $("instituicao-membros").textContent = SGL.instituicaoPadrao; // the members' institution, once instead of on every card
     renderAvisoVoz();
   }
   $("membros").addEventListener("change", (e) => {
@@ -1398,8 +1400,8 @@
       ...externos.filter((x) => x.nome.trim() && pelaSala(x.sala)).map((x) => ({ name: x.nome.trim() })),
     ];
     el.classList.toggle("hidden", !semVoz.length);
-    const eu = semVoz.some((p) => p.name === USUARIO);
-    el.innerHTML = semVoz.length ? `<span class="flex-1">Quem não tem voz cadastrada aparece na ata como "Não identificado": ${esc(semVoz.map((p) => p.name).join(", "))}.</span>${eu ? '<button type="button" class="btn btn-xs flex-none whitespace-nowrap" data-minha-voz>Cadastrar minha voz agora</button>' : ""}` : "";
+    // One short line: the cards already show who has no voice (and the button to enroll it).
+    el.textContent = semVoz.length ? 'Quem não tiver a voz cadastrada aparece na ata como "Não identificado".' : "";
   }
 
   // Participation (step 3): sent as speaker_mode. The SGL always sends the mode it shows; "auto" is for other clients.
