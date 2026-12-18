@@ -12,6 +12,9 @@ __pycache__
 !gravai/minutes/assets/*.png
 *.docx
 *.pdf
+# ...except the consent terms the enrollment page links to
+!gravai/api/static/termos/*.docx
+!gravai/api/static/termos/*.pdf
 *.wav
 
 # Not needed inside the image (the app reads only datasets/reunioes/)

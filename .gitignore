@@ -26,6 +26,9 @@ venv/
 *.mp3
 *.docx
 *.pdf
+# ...except the consent terms linked from the voice enrollment page
+!gravai/api/static/termos/*.docx
+!gravai/api/static/termos/*.pdf
 *.log
 *.sqlite3
 

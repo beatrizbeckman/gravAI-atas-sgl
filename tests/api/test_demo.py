@@ -78,3 +78,22 @@ def test_voice_enrollment_page_records_one_session_and_posts_to_speakers():
     html = response.text
     for piece in ("MediaRecorder", "pause()", "resume()", '"/speakers"', "consent_version", "X-API-Key", "DELETE"):
         assert piece in html
+
+
+def test_consent_terms_open_as_pdf_and_download_as_word():
+    c = client()
+    html = c.get("/demo/voz").text
+    assert "/demo/termos/termo-consentimento-voz-v3.pdf" in html and "termo-voz-v3-2026-12-18" in html
+
+    pdf = c.get("/demo/termos/termo-consentimento-voz-v3.pdf")
+    assert pdf.status_code == 200
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.headers["content-disposition"].startswith("inline")  # opens in the tab, not a download
+    assert pdf.content.startswith(b"%PDF")
+
+    docx = c.get("/demo/termos/termo-participacao-v2.docx")
+    assert docx.status_code == 200 and docx.headers["content-disposition"].startswith("attachment")
+
+    # Only the files of the folder: anything else (or a path) is 404.
+    for name in ("nao-existe.pdf", "..%2Fsgl.html", "sgl.html"):
+        assert c.get(f"/demo/termos/{name}").status_code == 404
