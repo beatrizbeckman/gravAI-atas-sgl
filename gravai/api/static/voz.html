@@ -350,8 +350,14 @@
     const el = $("resultado");
     // One block, the warnings under the summary (the daisyUI alert is a grid: loose spans become narrow columns).
     el.className = `alert ${avisos.length ? "alert-warning" : "alert-success"} alert-soft text-sm`;
-    el.innerHTML = `<div class="flex flex-col gap-1"><p><b>${r.created ? "Voz cadastrada." : "Amostra acrescentada."}</b> Detectamos ${segundos(r.speech_seconds)} de fala nesta amostra; total ${segundos(r.total_speech_seconds)}. O áudio já foi apagado.</p>${avisos.map((a) => `<p class="font-semibold">${esc(a)}</p>`).join("")}</div>`;
+    // Inside /demo/sgl: once the voice is ready, "Pronto" closes the dialog (before, only the ✕ did).
+    const pronto = EMBED && !r.warnings.includes("enrollment_incomplete");
+    el.innerHTML = `<div class="flex flex-col gap-1"><p><b>${r.created ? "Voz cadastrada." : "Amostra acrescentada."}</b> Detectamos ${segundos(r.speech_seconds)} de fala nesta amostra; total ${segundos(r.total_speech_seconds)}. O áudio já foi apagado.</p>${avisos.map((a) => `<p class="font-semibold">${esc(a)}</p>`).join("")}</div>${pronto ? '<button type="button" class="btn btn-sm btn-success" data-pronto>Pronto</button>' : ""}`;
   }
+
+  $("resultado").addEventListener("click", (e) => {
+    if (e.target.closest("[data-pronto]") && window.parent !== window) window.parent.postMessage({ tipo: "gravai-voz-fechar" }, location.origin);
+  });
 
   // ---------------------------------------------------- everyone enrolled
   async function carregarTodos() {

@@ -1437,7 +1437,11 @@
     $("modal-voz").showModal();
   }
   $("modal-voz").addEventListener("close", () => { $("voz-frame").src = "about:blank"; carregarVozes(); }); // stops the microphone
-  window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.tipo === "gravai-voz") carregarVozes(); });
+  window.addEventListener("message", (e) => {
+    if (e.origin !== location.origin) return;
+    if (e.data?.tipo === "gravai-voz") carregarVozes();
+    if (e.data?.tipo === "gravai-voz-fechar") $("modal-voz").close(); // "Pronto" in the dialog; close also reloads the badges
+  });
   document.addEventListener("click", (e) => { if (e.target.closest("[data-minha-voz]")) abrirVoz(SGL.usuario); });
 
   // Only in the simulation: the project members (the SGL gives them).
