@@ -53,7 +53,7 @@
 
       <!-- Term -->
       <section class="bg-base-200 rounded-md p-4 text-sm">
-        <div class="font-semibold">Termo de cadastro de voz <span class="text-base-content/50 font-normal">(termo-voz-v2-2026-12-15)</span></div>
+        <div class="font-semibold">Termo de cadastro de voz <span class="text-base-content/50 font-normal">(termo-voz-v3-2026-12-18)</span></div>
         <ul class="text-base-content/80 mt-2 list-disc space-y-1 pl-5">
           <li>A voz e o vetor numérico extraído dela são dados pessoais sensíveis (LGPD, art. 5º, II).</li>
           <li>Serve só para indicar quem falou nas atas; nada de frequência, desempenho ou autenticação.</li>
@@ -62,7 +62,7 @@
         </ul>
         <label class="mt-3 flex cursor-pointer items-start gap-3">
           <input id="consentimento" type="checkbox" class="checkbox checkbox-sm checkbox-info mt-0.5">
-          <span>Li o termo de consentimento e autorizo o cadastro da minha voz.</span>
+          <span>Li e concordo com o <a href="/demo/termos/termo-consentimento-voz-v3.pdf" target="_blank" rel="noopener" class="link link-info font-medium">Termo de Consentimento para Cadastro de Voz</a> e autorizo o cadastro da minha voz.</span>
         </label>
       </section>
 
@@ -73,11 +73,19 @@
           <span class="font-mono text-sm" id="relogio">00:00</span>
         </div>
         <blockquote id="parte-texto" class="border-info bg-base-200 mt-3 rounded-md border-l-4 p-4 text-lg leading-relaxed">
-          "Hoje é um bom dia para registrar a minha voz no laboratório. Vou ler este texto com calma, no meu ritmo normal: a reunião começa às nove horas, discutimos o cronograma, as tarefas da semana e os próximos passos do projeto. Quatro pessoas chegaram cedo e trouxeram café, bolo e uma lista de dúvidas."
+          "Bom dia a todos. Hoje vamos revisar o cronograma do projeto e fechar as tarefas da semana. O Joaquim já terminou a análise dos dados, mas a Luíza ainda precisa ajustar o relatório final e conferir as questões do orçamento. Amanhã de manhã, às nove horas, temos uma reunião com a equipe da empresa parceira, que vai apresentar o novo código e os gráficos de desempenho. Se alguém quiser fazer uma pergunta, chegue mais cedo ou fale comigo depois do almoço. Obrigado, e um ótimo trabalho para vocês."
         </blockquote>
         <div class="nivel mt-3" aria-hidden="true"><span id="nivel"></span></div>
-        <p class="text-base-content/60 mt-2 text-xs">Num lugar silencioso, a 30–50 cm do microfone, com a voz de sempre.</p>
-        <p class="bg-base-200 mt-3 rounded-md px-3 py-2 text-sm">Fale cerca de <b>15 s em cada parte</b> (uns 30 s no total). O cadastro precisa de <b>pelo menos 25 s de fala</b>: se ficar abaixo disso, a tela pede uma segunda gravação, que se soma à primeira.</p>
+        <p class="text-base-content/60 mt-2 text-xs">Num lugar silencioso, com a voz e o ritmo de sempre (como você fala numa reunião).</p>
+        <p class="bg-base-200 mt-3 rounded-md px-3 py-2 text-sm">Leia o texto (~20 s) e depois <b>fale livremente por 20 a 30 s</b>: a fala livre é a parte que mais ajuda, porque é parecida com a fala da reunião. O cadastro precisa de <b>pelo menos 25 s de fala</b>; se ficar abaixo disso, a tela pede outra gravação, que se soma à primeira.</p>
+        <details class="mt-2 text-sm">
+          <summary class="text-base-content/70 cursor-pointer">Vai participar pela conta compartilhada de uma sala? Veja como melhorar o reconhecimento</summary>
+          <ul class="text-base-content/80 mt-2 list-disc space-y-1 pl-5">
+            <li>Grave <b>uma das amostras no computador da sala</b>, sentado(a) onde você costuma ficar nas reuniões: o sistema aceita até 3 amostras, e uma gravada de longe ajuda a reconhecer a voz de longe.</li>
+            <li>Na reunião, prefira um <b>microfone de mesa no centro</b> (não o do notebook numa ponta) e fique a até cerca de 1,5 m dele, falando virado(a) para ele.</li>
+            <li>Se a sua voz mudou (rouquidão, gripe) ou o reconhecimento errou, regrave.</li>
+          </ul>
+        </details>
         <div class="mt-4 flex flex-wrap gap-2">
           <button type="button" id="gravar" class="btn btn-error">● Começar a gravar</button>
           <button type="button" id="pausar" class="btn btn-outline hidden">Pausar e ir para a fala livre</button>
@@ -126,7 +134,7 @@
     setTimeout(() => el.remove(), 6000);
   };
 
-  const CONSENT_VERSION = "termo-voz-v2-2026-12-15";
+  const CONSENT_VERSION = "termo-voz-v3-2026-12-18";
   const MIN_TOTAL_S = 25;  // SPEAKERS_MIN_TOTAL_S of the API: below it the enrollment is not used yet
   const params = new URLSearchParams(location.search);
   const EMBED = params.get("embed") === "1";
@@ -269,7 +277,7 @@
   }
   function parte(n) {
     $("parte-titulo").textContent = n === 1 ? "Parte 1 de 2 · Leia o texto em voz alta" : "Parte 2 de 2 · Fale livremente";
-    $("parte-texto").innerHTML = n === 1 ? TEXTO_LIDO : "O que você fez no projeto na última semana? Conte com as suas palavras, como numa reunião.";
+    $("parte-texto").innerHTML = n === 1 ? TEXTO_LIDO : "O que você fez no projeto na última semana e o que pretende fazer na próxima? Conte com as suas palavras, como numa reunião (20 a 30 s).";
   }
   $("gravar").addEventListener("click", async () => {
     try { fluxo = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false } }); }

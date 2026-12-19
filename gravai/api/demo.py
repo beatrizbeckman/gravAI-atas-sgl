@@ -8,7 +8,7 @@ real transcript with one click during a live demo.
 import os
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 from gravai.minutes.dataset import describe_meeting, list_meetings, load_meeting
 
@@ -40,6 +40,27 @@ def voice_page() -> str:
     "Minha voz" dialog of /demo/sgl. The page is open; the /speakers routes still need X-API-Key.
     """
     return _page("voz.html")
+
+
+TERMOS_DIR = os.path.join(STATIC_DIR, "termos")
+
+
+@router.get("/demo/termos/{name}", include_in_schema=False)
+def term_file(name: str) -> FileResponse:
+    """
+    The consent terms (api/static/termos): the PDF opens in a browser tab from the "Li e concordo" link;
+    the .docx is the editable original, printed and signed for the evaluation meetings.
+    """
+    termos = {f for f in os.listdir(TERMOS_DIR) if f.endswith((".pdf", ".docx"))}
+    if name not in termos:  # only the files of the folder: no path in the name
+        raise HTTPException(status_code=404, detail=f"unknown term '{name}'")
+    pdf = name.endswith(".pdf")
+    return FileResponse(
+        os.path.join(TERMOS_DIR, name),
+        media_type="application/pdf" if pdf else None,
+        filename=name,
+        content_disposition_type="inline" if pdf else "attachment",
+    )
 
 
 @router.get("/demo/examples")

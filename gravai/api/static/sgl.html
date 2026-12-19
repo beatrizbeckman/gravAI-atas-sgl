@@ -253,6 +253,11 @@
             <span class="label-text mb-2 block text-sm">Nome da conta compartilhada no Teams <span class="text-error">*</span></span>
             <input id="conta-sala" type="text" class="input input-bordered w-full max-w-md" maxlength="200" placeholder="Ex.: Sala LaCInA">
             <span class="text-base-content/60 mt-1 block text-xs">Exatamente como aparece na lista de participantes do Teams.</span>
+            <!-- Room tips: the distant microphone and the echo of the hybrid mode are the main causes of wrong names. -->
+            <ul class="text-base-content/70 mt-3 list-disc space-y-1 pl-5 text-xs">
+              <li>Use um <b>microfone de mesa no centro da sala</b> (não o do notebook numa ponta); cada pessoa a até cerca de 1,5 m dele.</li>
+              <li id="dica-mista" class="hidden">Quem está na sala deixa o <b>microfone e o som do próprio notebook desligados</b>: senão a voz entra duas vezes (pela sala e pela conta dela).</li>
+            </ul>
           </div>
         </section>
         <p id="nota-arquivo" class="bg-base-200 hidden rounded-md px-4 py-3 text-sm">Numa gravação enviada, quem falou é reconhecido <b>pela voz</b>: quem não tiver voz cadastrada aparece na ata como "Não identificado".</p>
@@ -285,7 +290,8 @@
           <label id="bloco-consentimento" class="bg-base-200 mt-4 hidden cursor-pointer items-start gap-3 rounded-md p-4 text-sm">
             <input id="consentimento-voz" type="checkbox" class="checkbox checkbox-sm checkbox-info mt-0.5">
             <span><span class="block">Esta reunião será gravada e as vozes de quem participa pela conta compartilhada serão comparadas com os cadastros de voz; a transcrição é enviada ao provedor de IA (Groq, EUA) para gerar a ata.</span>
-            <b class="mt-1 block">Os presentes foram avisados e concordam.</b></span>
+            <b class="mt-1 block">Os presentes foram avisados e concordam.</b>
+            <span class="text-base-content/60 mt-1 block text-xs">Se alguém presente não concordar, escolha "Contas individuais" ou não grave esta reunião.</span></span>
           </label>
         </section>
       </div>
@@ -1408,6 +1414,7 @@
   function aplicarModo() {
     const comSala = origem === "teams" && modo() !== "teams";
     $("bloco-conta").classList.toggle("hidden", !comSala);
+    $("dica-mista").classList.toggle("hidden", modo() !== "hybrid");
     $("bloco-consentimento").classList.toggle("hidden", modo() === "teams");
     $("bloco-consentimento").classList.toggle("flex", modo() !== "teams");
     renderMembros();
