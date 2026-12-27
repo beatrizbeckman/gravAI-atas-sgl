@@ -38,6 +38,16 @@ def _wait_for_sidecar(sidecar_path: str, timeout_s: float = 120) -> dict:
         time.sleep(1)
 
 
+def wait_for_closed_tracks(tracks_dir: str, timeout_s: float = 120) -> dict:
+    """
+    Waits until the recorder has closed every track of the folder (sidecar with
+    "ended_at" in all of them) and returns the sidecar. Until then the WAVs are
+    still the raw stream, at half speed: the ffmpeg fix runs when the track closes.
+    The slicing waits here; whoever reads track_mainAudio without slicing must too.
+    """
+    return _wait_for_sidecar(os.path.join(tracks_dir, "session_sidecar.json"), timeout_s)
+
+
 def _extract_session_dto(slice_audio_tracks: str) -> SessionDataDTO:
     sidecar_path = os.path.join(slice_audio_tracks, "session_sidecar.json")
     vad_timeline_path = os.path.join(slice_audio_tracks, "vad_timeline.json")

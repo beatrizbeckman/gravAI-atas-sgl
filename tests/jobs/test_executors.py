@@ -11,6 +11,7 @@ from gravai.minutes.generate import MinutesError
 from gravai.models import Session
 from gravai.recording import pipeline
 from gravai.recording.utils import JoinFailed, NotAdmitted
+from gravai.slicing import slice as slice_module
 from gravai.speakers.errors import SpeakerModelsUnavailable, TranscriptionFailed
 from gravai.speakers.identification import Match
 from gravai.speakers.pipeline import SpeakerReport, write_speaker_segments
@@ -422,6 +423,40 @@ def test_voice_mode_runs_whisper_once_and_never_slices(store, worker, recorded, 
         ("Bruno Sá", True),
         ("Não identificado 1", False),
     ]
+
+
+def test_voice_mode_waits_for_the_recorder_to_close_the_tracks_before_whisper(store, worker, recorded, monkeypatch):
+    # R1 (27/12): without the slicing nothing waited, and whisper read the raw track at half speed.
+    folder, _ = recorded
+    order = []
+    monkeypatch.setattr(executors, "wait_for_closed_tracks", lambda tracks_dir: order.append("wait"))
+
+    def run_voice(tracks_dir, wav_path, people, language, *, warnings=None):
+        order.append("voice")
+        return _voice_report("voice", folder, ["Bruno Sá"], [])
+
+    monkeypatch.setattr(executors.speakers, "run_voice", run_voice)
+    job = _recording_job(store, folder, people=[BRUNO, CARLA], speaker_mode="voice")
+
+    done = worker.run(job.id)
+
+    assert done.status == "done", done.error
+    assert order == ["wait", "voice"]
+
+
+def test_voice_mode_fails_cleanly_when_the_recorder_never_closed_the_tracks(store, worker, recorded, monkeypatch):
+    folder, _ = recorded
+    os.remove(os.path.join(folder, "session_sidecar.json"))
+    monkeypatch.setattr(
+        executors, "wait_for_closed_tracks", lambda tracks_dir: slice_module.wait_for_closed_tracks(tracks_dir, 0)
+    )
+    monkeypatch.setattr(executors.speakers, "run_voice", lambda *a, **k: pytest.fail("whisper must not run"))
+    job = _recording_job(store, folder, people=[BRUNO, CARLA], speaker_mode="voice")
+
+    done = worker.run(job.id)
+
+    assert done.status == "failed"
+    assert done.error.code == "transcription_failed"
 
 
 def test_auto_mode_uses_hybrid_for_a_shared_account_among_individual_ones(store, worker, recorded, monkeypatch):
