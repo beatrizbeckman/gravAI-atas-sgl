@@ -39,6 +39,7 @@ from gravai.minutes.usage_log import cost, log_generation
 from gravai.models import Session
 from gravai.recording import pipeline
 from gravai.recording.utils import JoinFailed, NotAdmitted
+from gravai.slicing.slice import wait_for_closed_tracks
 from gravai.speakers import pipeline as speakers
 from gravai.speakers import routing, vad
 from gravai.speakers.errors import SpeakerModelsUnavailable, TranscriptionFailed
@@ -272,6 +273,13 @@ def _transcribe(tracks_dir: str, job: Job, reuse: bool | None = None) -> speaker
 
     # voice needs only the main track; the other modes need the tracks, and "auto" needs their names to decide.
     session, slicing_error = None, None
+    if requested == "voice" and job.kind != "from_audio":
+        # The slicing is what waited for the recorder to close the tracks. Without it, whisper got the
+        # raw track_mainAudio at half speed (R1, 27/12: 753 s of nonsense for 377 s of meeting).
+        try:
+            wait_for_closed_tracks(tracks_dir)
+        except Exception as exc:
+            raise MinutesError("transcription_failed", f"{exc.__class__.__name__}: {exc}") from exc
     if requested != "voice":
         try:
             session = _session(tracks_dir, reuse)

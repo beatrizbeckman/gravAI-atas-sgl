@@ -54,6 +54,9 @@ def write_recording(folder, speakers: dict[str, list[dict]]) -> None:
         "tracks": tracks,
     }
     (folder / "session_transcription.json").write_text(json.dumps(session), encoding="utf-8")
+    # What the recorder writes when it has closed (and fixed) every track.
+    sidecar = {"session_id": folder.name, "tracks": {"mainAudio-1": {"ended_at": "2026-10-01T15:00:00+00:00"}}}
+    (folder / "session_sidecar.json").write_text(json.dumps(sidecar), encoding="utf-8")
 
 
 def teams_report(tracks_dir=None, job=None) -> SpeakerReport:
