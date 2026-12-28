@@ -29,7 +29,7 @@
       "type": "bullets",
       "required": true,
       "allow_empty": true,
-      "instructions": "O que cada pessoa relatou como concluído, um item por entrega, começando pelo nome de quem fez."
+      "instructions": "Tudo o que foi relatado como concluído, um item por entrega, inclusive o que foi dito por quem não foi identificado. Frase corrida, no passado, com o nome de quem fez como sujeito quando se sabe (ex.: \"Letícia Beckman terminou o ajuste da tela de cadastro\") e sem nome quando não se sabe (ex.: \"Os links quebrados da documentação foram corrigidos\"). Não use o formato \"Nome: item\"."
     },
     {
       "key": "em_andamento",
@@ -39,7 +39,7 @@
       "type": "bullets",
       "required": true,
       "allow_empty": true,
-      "instructions": "No que cada pessoa vai trabalhar hoje, um item por pessoa ou por tarefa."
+      "instructions": "No que vão trabalhar hoje, um item por tarefa, inclusive o que foi dito por quem não foi identificado. Frase corrida, com o nome como sujeito quando se sabe (ex.: \"Ana Beatriz Beckman vai escrever os resultados no artigo\") e sem nome quando não se sabe (ex.: \"Separar as gravações boas das ruins\"). Não use o formato \"Nome: item\"."
     },
     {
       "key": "ideias",
@@ -69,7 +69,7 @@
       "type": "bullets",
       "required": true,
       "allow_empty": true,
-      "instructions": "Qualquer coisa que impede alguém de avançar e de quem depende a solução."
+      "instructions": "Qualquer coisa que impede alguém de avançar e de quem depende a solução, inclusive o que foi dito por quem não foi identificado (sem nome nesse caso). Frase corrida, sem o formato \"Nome: item\"."
     },
     {
       "key": "combinados",
@@ -84,7 +84,7 @@
         {"key": "ate_quando", "label": "Até quando", "format": "DD/MM ou DD/MM HH:MM", "instructions": "Data pelo calendário dos dados da reunião, com o horário se foi dito (ex.: 30/10 12:00). 'Próxima daily' quando não foi dito prazo."},
         {"key": "status", "label": "Status", "values": ["Pendente", "Em andamento", "Concluído"], "default": "Pendente"}
       ],
-      "instructions": "Somente o que foi combinado com nome de quem faz. Ação curta, começando com verbo no infinitivo."
+      "instructions": "Tarefas que alguém assumiu (\"eu fico com…\") ou que foram atribuídas a alguém nesta daily, para depois da reunião; não repita aqui o que é só o trabalho de hoje (vai em Em andamento). Ação curta, começando com verbo no infinitivo. Se não se sabe quem assumiu, a tarefa entra com \"A definir\"."
     }
   ]
 }
