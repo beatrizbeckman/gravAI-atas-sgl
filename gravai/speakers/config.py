@@ -89,6 +89,30 @@ class SpeakerSettings(BaseSettings):
         description="A word whose midpoint is in no turn goes to the nearest turn up to this far (whisper.cpp word times are heuristic)",
         alias="SPEAKERS_WORD_SLACK_S",
     )
+    SPEAKERS_WHISPER_BY_TURNS: bool = Field(
+        True,
+        description="Whisper only on the speech (diarization turns + energy VAD) in short chunks, not on the whole track: whisper.cpp skips quieter speech and invents text on silence over a long track",
+        alias="SPEAKERS_WHISPER_BY_TURNS",
+    )
+    SPEAKERS_WHISPER_CHUNK_S: float = Field(
+        25.0,
+        gt=1,
+        le=30,
+        description="Longest chunk sent to whisper (its window is 30 s)",
+        alias="SPEAKERS_WHISPER_CHUNK_S",
+    )
+    SPEAKERS_WHISPER_JOIN_GAP_S: float = Field(
+        1.0,
+        ge=0,
+        description="Speech regions closer than this go in the same chunk",
+        alias="SPEAKERS_WHISPER_JOIN_GAP_S",
+    )
+    SPEAKERS_WHISPER_PAD_S: float = Field(
+        0.3,
+        ge=0,
+        description="Audio kept before and after each chunk, so no word is cut",
+        alias="SPEAKERS_WHISPER_PAD_S",
+    )
     SPEAKERS_ENCRYPTION_KEY: str = Field(
         "",
         description="Fernet key that encrypts the voice vectors at rest; without it no sample can be stored",

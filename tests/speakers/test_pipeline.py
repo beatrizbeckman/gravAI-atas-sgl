@@ -38,6 +38,7 @@ def settings():
         SPEAKERS_MIN_TOTAL_S=25.0,
         SPEAKERS_MIN_CLUSTER_S=3.0,
         SPEAKERS_USE_PARTICIPANT_COUNT=True,
+        SPEAKERS_WHISPER_BY_TURNS=False,  # whole-track whisper here; the chunked path has its own tests
         SPEAKERS_EMBEDDING_MODEL=FAKE_MODEL,
         SPEAKERS_DIARIZATION_MODEL="fake/diarization",
         UNKNOWN_SPEAKER_LABEL="Não identificado",
@@ -497,3 +498,66 @@ def test_vad_windows_are_the_slicing_windows(tmp_path):
     assert windows["aaa"] == [(pytest.approx(0.0, abs=1e-3), pytest.approx(4.0, abs=1e-3))]
     assert windows["bbb"] == [(pytest.approx(4.0, abs=1e-3), pytest.approx(10.5, abs=1e-3))]
     assert vad.main_track_path(str(tmp_path)).endswith("track_mainAudio-abc.wav")
+
+
+def test_run_voice_by_turns_diarizes_first_and_sends_the_turns_to_whisper(tmp_path, monkeypatch, store, settings):
+    settings = settings.model_copy(update={"SPEAKERS_WHISPER_BY_TURNS": True})
+    timeline = [(0, 10, "ana"), (10, 20, "bruno")]
+    turns = [(0, 10, "SPEAKER_01"), (10, 20, "SPEAKER_00")]
+    fakes = Fakes(monkeypatch, {"main": (FakeWave(timeline), turns)})
+    sent = {}
+
+    def transcribe_turns(wav_path, turns, language, settings, stats=None, use_energy=True):
+        sent.update(turns=[(t.start, t.end) for t in turns], language=language, use_energy=use_energy)
+        stats.update(chunks=1, sent_s=20.0, audio_s=20.0)
+        return [seg(1.0, 9.0, " Bom dia."), seg(11.0, 19.0, " Eu fico com o relatório.")]
+
+    monkeypatch.setattr(pipeline, "transcribe_turns", transcribe_turns)
+
+    report = pipeline.run_voice(
+        str(tmp_path), str(tmp_path / "a.wav"), [ANA, BRUNO], "pt", store=store, settings=settings
+    )
+
+    assert fakes.whisper_calls == 0  # never the whole track
+    assert sent == {"turns": [(0, 10), (10, 20)], "language": "pt", "use_energy": True}
+    by_name = read_json(pipeline.segments_path(str(tmp_path), "voice"))
+    assert {n: [s["text"] for s in v] for n, v in by_name.items()} == {
+        "Ana Lima": [" Bom dia."],
+        "Bruno Sá": [" Eu fico com o relatório."],
+    }
+    assert report.tracks["main"]["whisper_chunks"] == {"chunks": 1, "sent_s": 20.0, "audio_s": 20.0}
+    assert (tmp_path / pipeline.MAIN_SEGMENTS_FILE).is_file()  # cached: a retry does not run whisper again
+
+
+def test_run_hybrid_by_turns_transcribes_only_the_room_turns_of_the_main_track(tmp_path, monkeypatch, store, settings):
+    settings = settings.model_copy(update={"SPEAKERS_WHISPER_BY_TURNS": True})
+    tracks_dir = str(tmp_path)
+    (tmp_path / "track_mainAudio-abc.wav").write_bytes(b"RIFF")
+    session = make_session(
+        tracks_dir,
+        {
+            "room": ("Sala LaCInA (Convidado)", [seg(0.5, 9.5, " texto da faixa mascarada")]),
+            "davi": ("Davi Melo", [seg(21.0, 24.0, " Eu sou o Davi.")]),
+        },
+    )
+    monkeypatch.setattr(vad, "vad_windows", lambda tracks_dir, *pads: {"room": [(0.0, 20.0)], "davi": [(20.0, 25.0)]})
+    main_wave = FakeWave([(0, 10, "ana"), (10, 20, "bruno"), (20, 25, "davi")])
+    Fakes(monkeypatch, {"main": (main_wave, [(0, 10, "S0"), (10, 20, "S1"), (20, 25, "S2")])})
+    sent = {}
+
+    def transcribe_turns(wav_path, turns, language, settings, stats=None, use_energy=True):
+        sent.update(turns=sorted((t.start, t.end, t.label) for t in turns), use_energy=use_energy)
+        return [seg(1.0, 9.0, " Aqui é a Ana."), seg(11.0, 19.0, " E aqui o Bruno.")]
+
+    monkeypatch.setattr(pipeline, "transcribe_turns", transcribe_turns)
+
+    pipeline.run_hybrid(tracks_dir, session, [ANA, BRUNO, DAVI], "pt", store=store, settings=settings)
+
+    assert sent == {"turns": [(0, 10, "S0"), (10, 20, "S1")], "use_energy": False}  # Davi's remote turn is not sent
+    by_name = read_json(pipeline.segments_path(tracks_dir, "hybrid"))
+    assert {n: [s["text"] for s in v] for n, v in by_name.items()} == {
+        "Ana Lima": [" Aqui é a Ana."],
+        "Bruno Sá": [" E aqui o Bruno."],
+        "Davi Melo": [" Eu sou o Davi."],
+    }
+    assert (tmp_path / pipeline.room_segments_file("hybrid")).is_file()
