@@ -34,7 +34,7 @@ import time
 from dataclasses import dataclass, field
 
 from gravai.models import Session
-from gravai.speakers import audio, diarization, embedding, routing, vad
+from gravai.speakers import audio, chunks, diarization, embedding, routing, vad
 from gravai.speakers.alignment import assign_segments
 from gravai.speakers.config import SpeakerSettings
 from gravai.speakers.errors import TranscriptionFailed
@@ -54,6 +54,13 @@ from gravai.speakers.identification import (
 from gravai.speakers.store import SpeakerStore
 
 MAIN_SEGMENTS_FILE = "main_transcription_segments.json"
+
+
+def room_segments_file(mode: str) -> str:
+    """Whisper on the shared account's speech in the main track (hybrid, SPEAKERS_WHISPER_BY_TURNS)."""
+    return f"room_transcription_segments.{mode}.json"
+
+
 REPORT_FILE = "speakers_report.json"
 MAIN_TRACK = "main"
 
@@ -136,6 +143,31 @@ def transcribe_wav(wav_path: str, language: str | None) -> list[dict]:
 
     settings = Settings()
     return transcribe(wav_path, settings.WHISPER_HOST, settings.WHISPER_PORT, language).get("segments", [])
+
+
+def transcribe_turns(
+    wav_path: str,
+    turns: list,
+    language: str | None,
+    settings: SpeakerSettings,
+    stats: dict | None = None,
+    use_energy: bool = True,
+) -> list[dict]:
+    """
+    Whisper on the speech only, chunk by chunk (gravai/speakers/chunks.py), on the meeting timeline.
+    use_energy adds what an energy VAD hears to the turns (speech the diarization missed).
+    """
+    return chunks.transcribe_by_turns(
+        wav_path,
+        turns,
+        language,
+        transcribe_wav,
+        max_s=settings.SPEAKERS_WHISPER_CHUNK_S,
+        join_gap_s=settings.SPEAKERS_WHISPER_JOIN_GAP_S,
+        pad_s=settings.SPEAKERS_WHISPER_PAD_S,
+        use_energy=use_energy,
+        stats=stats,
+    )
 
 
 def load_audio(src: str, wav16_path: str):
@@ -248,6 +280,7 @@ class _Cache:
                 for path in glob.glob(os.path.join(glob.escape(tracks_dir), pattern)):
                     audio.remove_file(path)
             audio.remove_file(segments_path(tracks_dir, mode))
+            audio.remove_file(os.path.join(tracks_dir, room_segments_file(mode)))
         return cls(tracks_dir, mode, fp, reuse, previous if reuse else None)
 
     def stored_result(self, key: str) -> SpeakerReport | None:
@@ -502,20 +535,12 @@ def run_voice(
         warnings.append(NO_ENROLLED_SPEAKERS)
     cache.start()
 
-    main_segments_path = os.path.join(tracks_dir, MAIN_SEGMENTS_FILE)
-    if os.path.isfile(main_segments_path):
-        whisper_segments = _read_segments(main_segments_path)
-    else:
-        started = time.perf_counter()
-        try:
-            whisper_segments = transcribe_wav(wav_path, language)
-        except Exception as exc:
-            raise TranscriptionFailed(f"{exc.__class__.__name__}: {exc}") from exc
-        timings["whisper_s"] = time.perf_counter() - started
-        with open(main_segments_path, "w", encoding="utf-8") as f:
-            json.dump(whisper_segments, f, ensure_ascii=False, indent=2)
-
+    # Diarization first: with SPEAKERS_WHISPER_BY_TURNS whisper gets only the speech it found.
     result, clusters, embedding_model = _diarize_and_embed(cache, MAIN_TRACK, wav_path, counts, settings, timings)
+    chunk_stats: dict = {}
+    whisper_segments = _main_segments(
+        tracks_dir, MAIN_SEGMENTS_FILE, wav_path, result.turns, language, settings, timings, chunk_stats
+    )
     matches = identify(
         clusters,
         candidates,
@@ -539,7 +564,7 @@ def run_voice(
         embedding_model=embedding_model or settings.SPEAKERS_EMBEDDING_MODEL,
         threshold=settings.SPEAKERS_THRESHOLD,
         timings=timings,
-        tracks={MAIN_TRACK: _details(result, clusters, candidates, speakers, stats)},
+        tracks={MAIN_TRACK: {**_details(result, clusters, candidates, speakers, stats), "whisper_chunks": chunk_stats}},
         margin=settings.SPEAKERS_MARGIN,
         max_speakers=counts.get("max_speakers"),
         fingerprint=fp,
@@ -548,6 +573,38 @@ def run_voice(
     )
     _write_report(tracks_dir, report)
     return report
+
+
+def _main_segments(
+    tracks_dir: str,
+    filename: str,
+    wav_path: str,
+    turns: list,
+    language: str | None,
+    settings: SpeakerSettings,
+    timings: dict[str, float],
+    chunk_stats: dict,
+    use_energy: bool = True,
+) -> list[dict]:
+    """
+    Whisper segments of wav_path, cached in tracks_dir/filename: on the speech
+    chunks of the turns (SPEAKERS_WHISPER_BY_TURNS) or on the whole file.
+    """
+    path = os.path.join(tracks_dir, filename)
+    if os.path.isfile(path):
+        return _read_segments(path)
+    started = time.perf_counter()
+    try:
+        if settings.SPEAKERS_WHISPER_BY_TURNS:
+            segments = transcribe_turns(wav_path, turns, language, settings, chunk_stats, use_energy)
+        else:
+            segments = transcribe_wav(wav_path, language)
+    except Exception as exc:
+        raise TranscriptionFailed(f"{exc.__class__.__name__}: {exc}") from exc
+    timings["whisper_s"] = timings.get("whisper_s", 0.0) + time.perf_counter() - started
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(segments, f, ensure_ascii=False, indent=2)
+    return segments
 
 
 def _classify_clusters(
@@ -704,20 +761,42 @@ def run_hybrid(
         names = {m.label: (None if m.label not in kept or m.reason == BLEED else m.name) for m in all_matches}
         stats: dict = {}
         extra: list[Match] = []
-        for tid in served:
-            wav = _local_path(session.tracks[tid].track.wav_file_path, tracks_dir)
-            segments, more, unknown_n = _align(
-                _read_segments(_track_segments_path(wav, tracks_dir)),
-                result.exclusive,
-                names,
+        chunk_stats: dict = {}
+        if settings.SPEAKERS_WHISPER_BY_TURNS and track == MAIN_TRACK:
+            # Whisper on the room's own turns of the main track, not on the account's track masked by the
+            # Teams indicator. No energy VAD here: it would also hear the remote voices.
+            room_turns = [t for t in result.turns if names.get(t.label)]
+            room_segments = _main_segments(
+                tracks_dir,
+                room_segments_file("hybrid"),
+                wav_path,
+                room_turns,
+                language,
                 settings,
-                unknown_n,
-                stats,
+                timings,
+                chunk_stats,
+                use_energy=False,
             )
+            segments, more, unknown_n = _align(room_segments, result.exclusive, names, settings, unknown_n, stats)
             extra += more
             _add_segments(out, segments)
+        else:
+            for tid in served:
+                wav = _local_path(session.tracks[tid].track.wav_file_path, tracks_dir)
+                segments, more, unknown_n = _align(
+                    _read_segments(_track_segments_path(wav, tracks_dir)),
+                    result.exclusive,
+                    names,
+                    settings,
+                    unknown_n,
+                    stats,
+                )
+                extra += more
+                _add_segments(out, segments)
         speakers += [m for m in matches.values() if m.reason != BLEED] + extra
         details[track] = _details(result, clusters, candidates, all_matches + extra, stats)
+        if chunk_stats:
+            details[track]["whisper_chunks"] = chunk_stats
 
     for tid in remote_tracks:
         wav = _local_path(session.tracks[tid].track.wav_file_path, tracks_dir)
